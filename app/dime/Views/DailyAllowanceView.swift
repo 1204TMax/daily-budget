@@ -23,26 +23,23 @@ struct DailyAllowanceView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(now, formatter: Self.dayFormatter)
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    Button { showSettings = true } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.title3)
-                            .padding(12)
-                            .background(Color.SecondaryBackground, in: Circle())
-                    }
-                    .accessibilityLabel("设置每日预算")
-                }
+            VStack(alignment: .leading, spacing: 20) {
+                BudgetHomeHeader(date: now) { showSettings = true }
 
                 if let savings = budgetStore.result {
-                    allowanceCard(savings.allowance)
-                    savingsCards(savings)
+                    BudgetTodayCard(
+                        remainingCents: savings.allowance.todayRemainingCents,
+                        spentCents: savings.allowance.eligibleExpensesTodayCents,
+                        onShowCalculation: { showCalculation = true }
+                    )
+                    BudgetFundsCards(
+                        savedCents: min(savings.savedThroughYesterdayCents, savings.savedIncludingTodayCents),
+                        depositCents: incomeSavings.totalSavedCents,
+                        fixedFundedCents: incomeSavings.fixedFundedCents,
+                        fixedTargetCents: incomeSavings.fixedFundingTargetCents,
+                        hasIncomeError: incomeSavings.error != nil,
+                        onEditFixed: { showFixedFundingSettings = true }
+                    )
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("暂时无法计算额度", systemImage: "exclamationmark.circle")
@@ -102,125 +99,6 @@ struct DailyAllowanceView: View {
         }
     }
 
-    private func allowanceCard(_ result: DailyAllowanceResult) -> some View {
-        HStack(alignment: .bottom, spacing: 14) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("今天已花")
-                    .font(.caption)
-                Text(Self.money(result.eligibleExpensesTodayCents))
-                    .font(.system(size: 18, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-            }
-            .foregroundColor(.white.opacity(0.8))
-            Text("/")
-                .font(.system(size: 28, weight: .regular, design: .rounded))
-                .foregroundColor(.white.opacity(0.55))
-            VStack(alignment: .leading, spacing: 5) {
-                Text(result.todayRemainingCents < 0 ? "今天已超支" : "今天还能花")
-                    .font(.subheadline)
-                    .foregroundColor(.white.opacity(0.85))
-                Text(Self.money(result.todayRemainingCents.magnitude))
-                    .font(.system(size: 40, weight: .semibold, design: .rounded))
-                    .minimumScaleFactor(0.65)
-                    .lineLimit(1)
-                    .monospacedDigit()
-                    .foregroundColor(.white)
-                    .accessibilityIdentifier("todayRemainingAmount")
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            result.todayRemainingCents < 0
-                ? Color(red: 0.60, green: 0.27, blue: 0.24)
-                : Color(red: 0.15, green: 0.25, blue: 0.36),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
-        )
-        .onTapGesture { showCalculation = true }
-        .accessibilityHint("点按查看额度计算依据")
-    }
-
-    private func savingsCards(_ result: DailySavingsResult) -> some View {
-        let fixedTargetCents = incomeSavings.fixedFundingTargetCents
-        let fixedFundedCents = incomeSavings.fixedFundedCents
-        let fixedProgress = min(1, Double(fixedFundedCents) / Double(fixedTargetCents))
-
-        return VStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Label("省下来的", systemImage: "leaf")
-                        .font(.headline)
-                }
-                Text(Self.money(min(result.savedThroughYesterdayCents, result.savedIncludingTodayCents)))
-                    .font(.system(size: 36, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .accessibilityIdentifier("cumulativeSavedAmount")
-                Text("今天待结算 \(Self.money(result.todayUnusedCents))\n已累计的跨月保留")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundColor(Color(red: 0.16, green: 0.30, blue: 0.21))
-            .background(Color(red: 0.88, green: 0.94, blue: 0.87), in: RoundedRectangle(cornerRadius: 22))
-
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 9) {
-                    Label("存款", systemImage: "lock.shield")
-                        .font(.subheadline.weight(.medium))
-                    Text(incomeSavings.error == nil ? Self.money(incomeSavings.totalSavedCents) : "暂不可用")
-                        .font(.system(size: 28, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .accessibilityIdentifier("incomeSavingsAmount")
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, minHeight: 115, alignment: .topLeading)
-                .background(Color.SecondaryBackground, in: RoundedRectangle(cornerRadius: 20))
-
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack {
-                        Label("固定支出", systemImage: "house")
-                            .font(.subheadline.weight(.medium))
-                        Spacer(minLength: 0)
-                        Button { showFixedFundingSettings = true } label: {
-                            Image(systemName: "pencil")
-                                .font(.system(size: 13, weight: .medium))
-                                .frame(width: 30, height: 30)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("编辑固定支出金额")
-                    }
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(Self.yuanAmount(fixedTargetCents))
-                            .font(.system(size: 15, weight: .medium, design: .rounded))
-                            .foregroundColor(.secondary)
-                        Text("/")
-                            .font(.system(size: 20, weight: .regular, design: .rounded))
-                            .foregroundColor(.secondary)
-                        Text(incomeSavings.error == nil ? Self.yuanAmount(fixedFundedCents) : "—")
-                            .font(.system(size: 28, weight: .semibold, design: .rounded))
-                            .minimumScaleFactor(0.65)
-                    }
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .accessibilityIdentifier("fixedBudgetFundingAmounts")
-                    ProgressView(value: fixedProgress)
-                        .tint(.accentColor)
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, minHeight: 115, alignment: .topLeading)
-                .background(Color.SecondaryBackground, in: RoundedRectangle(cornerRadius: 20))
-            }
-        }
-    }
-
     private var calculationMessage: String {
         guard let savings = budgetStore.result else { return "请先检查账单和累计记录。" }
         let result = savings.allowance
@@ -235,14 +113,6 @@ struct DailyAllowanceView: View {
         """
     }
 
-    private static let dayFormatter: DateFormatter = {
-        let value = DateFormatter()
-        value.locale = Locale(identifier: "zh_CN")
-        value.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        value.dateFormat = "M月d日 EEEE"
-        return value
-    }()
-
     private static func money<T: BinaryInteger>(_ cents: T) -> String {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
@@ -250,15 +120,6 @@ struct DailyAllowanceView: View {
         formatter.currencyCode = "CNY"
         formatter.maximumFractionDigits = 2
         return formatter.string(from: NSDecimalNumber(string: String(cents)).dividing(by: 100)) ?? "金额不可用"
-    }
-
-    private static func yuanAmount(_ cents: Int64) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.maximumFractionDigits = 2
-        return formatter.string(from: NSDecimalNumber(value: cents).dividing(by: 100)) ?? "金额不可用"
     }
 }
 
