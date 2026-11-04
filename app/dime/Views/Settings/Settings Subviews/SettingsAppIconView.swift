@@ -22,6 +22,9 @@ struct SettingsAppIconView: View {
 
   let options: [AppIconBundle] = [
     AppIconBundle(
+      actualFileName: "AppIcon", exampleFileName: "BudgetAppIconPreview", displayName: "每日预算",
+      displaySubtitle: "蓝色账本与预算符号"),
+    AppIconBundle(
       actualFileName: "AppIcon1", exampleFileName: "AppIcon1_EG", displayName: "V2.0",
       displaySubtitle: "Designed by the brilliant @rudra_dsigns, check out his work on Twitter."),
     AppIconBundle(
@@ -41,7 +44,7 @@ struct SettingsAppIconView: View {
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("App Icon")
+      Text("App 图标")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .foregroundColor(Color.PrimaryText)
         .frame(maxWidth: .infinity)
@@ -105,7 +108,7 @@ struct SettingsAppIconView: View {
       .padding(.horizontal, 15)
       .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
       .onChange(of: activeIcon) { newValue in
-        UIApplication.shared.setAlternateIconName(newValue)
+        UIApplication.shared.setAlternateIconName(newValue == "AppIcon" ? nil : newValue)
       }
     }
     .modifier(SettingsSubviewModifier())
