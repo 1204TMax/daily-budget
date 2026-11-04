@@ -7,24 +7,25 @@ struct BudgetIncomeRow: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 10) {
-                Image(systemName: "creditcard.fill")
-                    .font(.system(size: 17, weight: .semibold))
+                Image(systemName: "creditcard")
+                    .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(BudgetHomeStyle.depositAccent)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 30, height: 30)
 
                 Text("昨日收入")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(BudgetHomeStyle.ink)
                     .lineLimit(1)
 
-                Spacer(minLength: 4)
-
                 Text(amountText)
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(BudgetHomeStyle.savedInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
+                    .layoutPriority(1)
+
+                Spacer(minLength: 4)
 
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
@@ -33,7 +34,7 @@ struct BudgetIncomeRow: View {
             }
             .padding(.horizontal, 13)
             .frame(maxWidth: .infinity)
-            .frame(height: 50)
+            .frame(height: 46)
             .background(
                 LinearGradient(
                     colors: [BudgetHomeStyle.incomeRowTop, BudgetHomeStyle.incomeRowBottom],

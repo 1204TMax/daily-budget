@@ -64,7 +64,7 @@ struct DailyAllowanceView: View {
             .padding(.top, topEdge + 12)
             .padding(.bottom, bottomEdge + 100)
         }
-        .background(Color(red: 0.95, green: 0.97, blue: 1.0))
+        .background { BudgetHomeBackdrop(topEdge: topEdge) }
         .sheet(isPresented: $showSettings) { DailyAllowanceSettingsView() }
         .sheet(isPresented: $showFixedFundingSettings) {
             FixedFundingSettingsView(ledger: incomeSavings)
@@ -94,6 +94,38 @@ struct DailyAllowanceView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             now = Date()
         }
+    }
+}
+
+private struct BudgetHomeBackdrop: View {
+    let topEdge: CGFloat
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .top) {
+                LinearGradient(
+                    colors: [Color(red: 0.88, green: 0.94, blue: 1.0), Color(red: 0.97, green: 0.97, blue: 1.0)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                Image("HomeLandscape")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: geometry.size.width)
+                    .mask {
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .white, location: 0.22),
+                            .init(color: .white, location: 0.94),
+                            .init(color: .clear, location: 1)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
+                    .offset(y: topEdge + 28)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

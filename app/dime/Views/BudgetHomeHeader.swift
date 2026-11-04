@@ -5,62 +5,50 @@ struct BudgetHomeHeader: View {
     let onSettings: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("每天向前一点")
-                .font(.system(size: 30, weight: .bold, design: .rounded))
-                .italic()
-                .foregroundStyle(BudgetHomeStyle.headerInk)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 6) {
+                Text("每天向前一点")
+                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .italic()
+                    .foregroundStyle(BudgetHomeStyle.headerInk)
+                    .overlay(alignment: .bottomTrailing) {
+                        Capsule()
+                            .fill(Color(red: 0.41, green: 0.77, blue: 0.46))
+                            .frame(width: 46, height: 3)
+                            .rotationEffect(.degrees(-5))
+                            .offset(x: -6, y: 5)
+                    }
+                    .accessibilityAddTraits(.isHeader)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color(red: 1, green: 0.75, blue: 0.04))
+                    .rotationEffect(.degrees(14))
+                    .accessibilityHidden(true)
+            }
 
             HStack(alignment: .center, spacing: 10) {
                 Text(date, formatter: Self.dateFormatter)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color.SubtitleText)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.43, green: 0.46, blue: 0.45))
                     .lineLimit(1)
-
                 Spacer(minLength: 8)
-
                 Button(action: onSettings) {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(BudgetHomeStyle.headerInk)
                         .frame(width: 44, height: 44)
-                        .background(.white.opacity(0.78), in: Circle())
-                        .overlay {
-                            Circle()
-                                .strokeBorder(.white.opacity(0.9), lineWidth: 1)
-                        }
-                        .contentShape(Circle())
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("设置每日预算")
             }
             .frame(height: 44)
+            Spacer(minLength: 0)
         }
         .padding(.top, 2)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .top) {
-            GeometryReader { geometry in
-                Image("HomeLandscape")
-                    .resizable()
-                    .aspectRatio(2172.0 / 724.0, contentMode: .fit)
-                    .frame(width: geometry.size.width)
-                    .frame(width: geometry.size.width, height: 136, alignment: .bottom)
-                    .overlay {
-                        LinearGradient(
-                            colors: [.white.opacity(0.12), .white.opacity(0.38)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
-                    .clipped()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .frame(height: 136)
-        }
+        .frame(height: 126, alignment: .top)
     }
 
     private static let dateFormatter: DateFormatter = {

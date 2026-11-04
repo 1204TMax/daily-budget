@@ -38,12 +38,12 @@ struct BudgetHomeShortcuts: View {
         Button(action: action) {
             HStack(spacing: 9) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(accent)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 32, height: 32)
 
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(BudgetHomeStyle.ink)
                     .lineLimit(1)
 

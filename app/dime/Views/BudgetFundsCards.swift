@@ -46,14 +46,14 @@ struct BudgetFundsCards: View {
                     secondValue: fixedTargetText
                 )
                 .accessibilityIdentifier("fixedBudgetFundingAmounts")
-                .accessibilityLabel(
-                    "已预留\(fixedFundedText)，目标\(fixedTargetText)"
-                )
-
-                ProgressView(value: fixedProgress)
-                    .tint(BudgetHomeStyle.fixedAccent)
-                    .frame(height: 4)
-                    .accessibilityLabel(fixedProgressAccessibilityLabel)
+                .accessibilityLabel("已预留\(fixedFundedText)，目标\(fixedTargetText)")
+                .overlay(alignment: .bottom) {
+                    ProgressView(value: fixedProgress)
+                        .tint(BudgetHomeStyle.fixedAccent)
+                        .frame(height: 4)
+                        .offset(y: 8)
+                        .accessibilityLabel(fixedProgressAccessibilityLabel)
+                }
             }
 
             fundCard(
@@ -115,71 +115,81 @@ struct BudgetFundsCards: View {
         bottom: Color,
         showsEditButton: Bool = false,
         onEdit: @escaping () -> Void = {},
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: @escaping () -> Content
     ) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 3) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(accent)
-                }
+        GeometryReader { geometry in
+            let isDepositJar = imageName == "HomeDepositJar"
+            let jarWidth = geometry.size.width * (isDepositJar ? 1.50 : 1.10)
+            let jarHeight = geometry.size.height * (isDepositJar ? 0.87 : 0.83)
 
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(BudgetHomeStyle.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .fill(LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing))
 
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, showsEditButton ? 44 : 0)
-            .frame(height: 40)
-            .overlay(alignment: .trailing) {
-                if showsEditButton {
-                    Button(action: onEdit) {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(accent)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                Image(imageName)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(
+                        width: jarWidth,
+                        height: jarHeight,
+                        alignment: .bottom
+                    )
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .bottom)
+                    .accessibilityHidden(true)
+
+                VStack(spacing: 0) {
+                    HStack(spacing: 3) {
+                        if let systemImage {
+                            Image(systemName: systemImage)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(accent)
+                        }
+
+                        Text(title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(BudgetHomeStyle.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("编辑固定支出金额")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, showsEditButton ? 24 : 0)
+                    .frame(height: 40)
+                    .overlay(alignment: .trailing) {
+                        if showsEditButton {
+                            Button(action: onEdit) {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("编辑固定支出金额")
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+
+                    VStack(spacing: 3) {
+                        content()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(.horizontal, 6)
+                .padding(.top, 6)
+                .padding(.bottom, 16)
+
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .strokeBorder(.white.opacity(0.92), lineWidth: 1.4)
             }
-
-            Image(imageName)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity)
-                .frame(height: 112)
-                .scaleEffect(1.45)
-                .clipped()
-                .accessibilityHidden(true)
-
-            Spacer(minLength: 2)
-
-            VStack(spacing: 2) {
-                content()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+            .shadow(color: BudgetHomeStyle.softShadow.opacity(0.72), radius: 8, x: 0, y: 4)
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
-        .frame(height: 240)
-        .background(
-            LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 21, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
-                .strokeBorder(.white.opacity(0.92), lineWidth: 1.4)
-        }
-        .shadow(color: BudgetHomeStyle.softShadow.opacity(0.72), radius: 8, x: 0, y: 4)
+        .frame(height: 220)
     }
 
     private func pairedMetrics(
@@ -190,70 +200,41 @@ struct BudgetFundsCards: View {
         secondValue: String,
         secondIdentifier: String? = nil
     ) -> some View {
-        Group {
-            if firstValue.count > 5 || secondValue.count > 5 {
-                VStack(spacing: 2) {
-                    metricRow(firstLabel, value: firstValue, identifier: firstIdentifier)
-                    metricRow(secondLabel, value: secondValue, identifier: secondIdentifier)
-                }
-            } else {
-                VStack(spacing: 3) {
-                    HStack(spacing: 2) {
-                        metricLabel(firstLabel)
-                            .frame(maxWidth: .infinity)
-                        metricLabel(secondLabel)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .frame(height: 16)
-
-                    HStack(spacing: 4) {
-                        metricValue(firstValue, identifier: firstIdentifier)
-                            .frame(maxWidth: .infinity)
-
-                        Rectangle()
-                            .fill(BudgetHomeStyle.divider.opacity(0.58))
-                            .frame(width: 1, height: 21)
-
-                        metricValue(secondValue, identifier: secondIdentifier)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .frame(height: 26)
-                }
+        GeometryReader { geometry in
+            let columnWidth = (geometry.size.width - 5) / 2
+            HStack(alignment: .top, spacing: 2) {
+                metricColumn(firstLabel, value: firstValue, identifier: firstIdentifier, width: columnWidth)
+                Rectangle()
+                    .fill(BudgetHomeStyle.divider.opacity(0.58))
+                    .frame(width: 1, height: 23)
+                    .padding(.top, 19)
+                metricColumn(secondLabel, value: secondValue, identifier: secondIdentifier, width: columnWidth)
             }
+            .frame(width: geometry.size.width)
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: 46)
     }
 
-    private func metricRow(_ title: String, value: String, identifier: String?) -> some View {
-        HStack(spacing: 4) {
-            metricLabel(title)
-            Spacer(minLength: 0)
-            metricValue(value, identifier: identifier)
-                .minimumScaleFactor(0.72)
-        }
-        .frame(height: 26)
-    }
-
-    private func metricLabel(_ value: String) -> some View {
-        Text(value)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(BudgetHomeStyle.mutedInk)
-            .lineLimit(1)
-    }
-
-    private func metricValue(_ value: String, identifier: String?) -> some View {
-        Group {
+    private func metricColumn(_ label: String, value: String, identifier: String?, width: CGFloat) -> some View {
+        VStack(spacing: 3) {
+            Text(label)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(BudgetHomeStyle.mutedInk)
+                .frame(width: width, height: 16)
+            let number = Text(value)
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(BudgetHomeStyle.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .allowsTightening(true)
+                .frame(width: width, height: 23)
             if let identifier {
-                Text(value)
-                    .accessibilityIdentifier(identifier)
+                number.accessibilityIdentifier(identifier)
             } else {
-                Text(value)
+                number
             }
         }
-        .font(.system(size: 17, weight: .semibold, design: .rounded))
-        .monospacedDigit()
-        .foregroundStyle(BudgetHomeStyle.ink)
-        .lineLimit(1)
-        .minimumScaleFactor(0.88)
+        .frame(width: width)
     }
 }

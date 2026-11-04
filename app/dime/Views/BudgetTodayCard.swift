@@ -33,6 +33,19 @@ struct BudgetTodayCard: View {
                     .blur(radius: 32)
                     .offset(x: geometry.size.width * 0.40, y: geometry.size.height * 0.22)
 
+                BudgetLivingHill()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.78, green: 0.94, blue: 0.63),
+                                Color(red: 0.66, green: 0.88, blue: 0.50)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .accessibilityHidden(true)
+
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
                     Image("HomeLivingScene")
@@ -44,6 +57,7 @@ struct BudgetTodayCard: View {
                         )
                         .scaleEffect(1.45)
                         .padding(.trailing, 7)
+                        .offset(x: 27)
                         .accessibilityHidden(true)
                 }
 
@@ -58,23 +72,32 @@ struct BudgetTodayCard: View {
                             .foregroundStyle(BudgetHomeStyle.ink)
                     }
 
-                    HStack(alignment: .center, spacing: 10) {
-                        amountColumn(title: "已花", amount: BudgetHomeStyle.amount(spentCents))
+                    GeometryReader { metricsGeometry in
+                        let columnSpace = max(0, metricsGeometry.size.width - 21)
+                        let spentWidth = columnSpace * 0.35
+                        let remainingWidth = columnSpace - spentWidth
 
-                        Rectangle()
-                            .fill(BudgetHomeStyle.divider.opacity(0.8))
-                            .frame(width: 1, height: 40)
+                        HStack(alignment: .center, spacing: 10) {
+                            amountColumn(title: "已花", amount: BudgetHomeStyle.amount(spentCents))
+                                .frame(width: spentWidth, alignment: .leading)
 
-                        amountColumn(
-                            title: isOverdrawn ? "已超支" : "剩余",
-                            amount: remainingText,
-                            amountColor: isOverdrawn ? BudgetHomeStyle.overdrawn : BudgetHomeStyle.ink
-                        )
+                            Rectangle()
+                                .fill(BudgetHomeStyle.divider.opacity(0.8))
+                                .frame(width: 1, height: 40)
+
+                            amountColumn(
+                                title: isOverdrawn ? "已超支" : "剩余",
+                                amount: remainingText,
+                                amountColor: isOverdrawn ? BudgetHomeStyle.overdrawn : BudgetHomeStyle.ink
+                            )
+                            .frame(width: remainingWidth, alignment: .leading)
+                        }
                     }
+                    .frame(height: 66)
                 }
                 .padding(.leading, 18)
                 .padding(.vertical, 16)
-                .frame(width: geometry.size.width * 0.52, alignment: .leading)
+                .frame(width: geometry.size.width * 0.60, alignment: .leading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
 
                 RoundedRectangle(cornerRadius: 25, style: .continuous)
@@ -85,11 +108,11 @@ struct BudgetTodayCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
             .onTapGesture(perform: onShowCalculation)
         }
-        .frame(height: 184)
+        .frame(height: 174)
     }
 
     private func amountColumn(title: String, amount: String, amountColor: Color = BudgetHomeStyle.ink) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .center, spacing: 4) {
             Text(title)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(BudgetHomeStyle.mutedInk)
@@ -103,6 +126,22 @@ struct BudgetTodayCard: View {
                 .minimumScaleFactor(0.62)
                 .accessibilityIdentifier(title == "已花" ? "todaySpentAmount" : "todayRemainingAmount")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+private struct BudgetLivingHill: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.height * 0.94))
+        path.addCurve(
+            to: CGPoint(x: rect.maxX, y: rect.height * 0.69),
+            control1: CGPoint(x: rect.width * 0.28, y: rect.height * 0.98),
+            control2: CGPoint(x: rect.width * 0.67, y: rect.height * 0.74)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }

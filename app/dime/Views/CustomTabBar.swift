@@ -42,7 +42,7 @@ struct CustomTabBar: View {
         HStack(spacing: 4) {
             TabButton(
                 image: "Today",
-                symbol: "sun.max",
+                symbol: "house",
                 title: "今日",
                 zoomed: isZoomed,
                 currentTab: $currentTab,
@@ -50,32 +50,9 @@ struct CustomTabBar: View {
                 selectedTint: BudgetHomeStyle.primaryActionGreen
             )
 
-            TabButton(image: "Log", title: "账单", zoomed: isZoomed, currentTab: $currentTab)
+            TabButton(image: "Log", symbol: "doc.text", title: "账单", zoomed: isZoomed, currentTab: $currentTab, selectedSymbol: "doc.text.fill")
 
-            ZStack(alignment: .top) {
-                Circle()
-                    .fill(BudgetHomeStyle.primaryActionGreen.opacity(0.12))
-                    .frame(width: 92, height: 92)
-                    .offset(y: -26)
-                    .opacity(self.animate ? 0 : 1)
-                    .scaleEffect(self.animate ? 1 : 0.4)
-
-                Circle()
-                    .fill(BudgetHomeStyle.primaryActionGreen.opacity(0.18))
-                    .frame(width: 76, height: 76)
-                    .offset(y: -26)
-                    .opacity(self.animate ? 0 : 1)
-                    .scaleEffect(self.animate ? 1 : 0.6)
-
-                VStack(spacing: 5) {
-                    Color.clear
-                        .frame(width: 28, height: 28)
-                        .accessibilityHidden(true)
-                    Text("记账")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Color.GreyIcon)
-                }
-
+            VStack(spacing: 5) {
                 Button {
                     let impactMed = UIImpactFeedbackGenerator(style: .light)
                     impactMed.impactOccurred()
@@ -85,10 +62,29 @@ struct CustomTabBar: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(MyButtonStyle())
-                .accessibilityLabel("Add New Transaction")
-                .offset(y: -26)
+                .accessibilityLabel("记账")
+
+                Text("记账")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color(red: 0.44, green: 0.45, blue: 0.48))
             }
-            .frame(width: 80, height: 45)
+            .frame(width: 80, height: 54, alignment: .bottom)
+            .background {
+                ZStack {
+                    Circle()
+                        .fill(BudgetHomeStyle.primaryActionGreen.opacity(0.12))
+                        .frame(width: 92, height: 92)
+                        .opacity(self.animate ? 0 : 1)
+                        .scaleEffect(self.animate ? 1 : 0.4)
+                    Circle()
+                        .fill(BudgetHomeStyle.primaryActionGreen.opacity(0.18))
+                        .frame(width: 76, height: 76)
+                        .opacity(self.animate ? 0 : 1)
+                        .scaleEffect(self.animate ? 1 : 0.6)
+                }
+                .position(x: 40, y: 3)
+                .allowsHitTesting(false)
+            }
             .onAppear {
                 if transactions.isEmpty {
                     withAnimation(.easeInOut(duration: 1.9).repeatForever(autoreverses: false)) {
@@ -98,14 +94,15 @@ struct CustomTabBar: View {
             }
             .accessibilityLabel("Add New Transaction")
 
-            TabButton(image: "Budget", title: "预算", zoomed: isZoomed, currentTab: $currentTab)
+            TabButton(image: "Budget", symbol: "square.3.layers.3d", title: "预算", zoomed: isZoomed, currentTab: $currentTab)
 
-            TabButton(image: "Settings", title: "设置", zoomed: isZoomed, currentTab: $currentTab)
+            TabButton(image: "Settings", symbol: "gearshape", title: "设置", zoomed: isZoomed, currentTab: $currentTab, selectedSymbol: "gearshape.fill")
         }
         .padding(.horizontal, 15)
+        .padding(.top, 14)
         .padding(.bottom, bottomEdge - 10)
         .frame(maxWidth: .infinity)
-        .background(Color.PrimaryBackground)
+        .background(Color(red: 0.99, green: 0.985, blue: 1), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .onAppear {
             guard !didOpenOnLaunch else { return }
             didOpenOnLaunch = true
@@ -213,22 +210,24 @@ struct TabButton: View {
             VStack(spacing: 5) {
                 if let displaySymbol {
                     Image(systemName: displaySymbol)
-                        .font(.system(size: 24))
-                        .frame(width: 28, height: 28)
+                        .font(.system(size: 26, weight: isSelected ? .semibold : .medium))
+                        .frame(width: 32, height: 32)
                 } else {
                     Image(image)
+                        .renderingMode(.template)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 32, height: 32)
                 }
-                Text(title ?? image).font(.system(size: 10, weight: .medium))
+                Text(title ?? image)
+                    .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
             }
             .animation(.easeInOut(duration: 0.3), value: currentTab)
             .frame(maxWidth: .infinity)
             .foregroundColor(
                 isSelected
                     ? selectedTint ?? Color.DarkIcon
-                    : Color.GreyIcon
+                    : Color(red: 0.44, green: 0.45, blue: 0.48)
             )
         }
         .buttonStyle(BouncyButton(duration: 0.3, scale: 0.6))
