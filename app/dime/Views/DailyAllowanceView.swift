@@ -7,6 +7,12 @@ import WidgetKit
 struct DailyAllowanceView: View {
     @FetchRequest(sortDescriptors: [NSSortDescriptor(keyPath: \Transaction.date, ascending: false)])
     private var transactions: FetchedResults<Transaction>
+    @FetchRequest(entity: NSEntityDescription.entity(forEntityName: "QianjiSourceRecord", in: DataController.shared.container.viewContext)!, sortDescriptors: [NSSortDescriptor(key: "occurredAt", ascending: false)])
+    private var qianjiSourceRecords: FetchedResults<NSManagedObject>
+    @FetchRequest(entity: NSEntityDescription.entity(forEntityName: "QianjiImportMetadata", in: DataController.shared.container.viewContext)!, sortDescriptors: [NSSortDescriptor(key: "generatedAt", ascending: false)])
+    private var qianjiMetadata: FetchedResults<NSManagedObject>
+    @ObservedObject private var qianjiMigration = QianjiMigration.shared
+    @State private var showQianjiHistory = false
     @AppStorage("dailyMonthlyBudgetCents", store: UserDefaults.standard)
     private var monthlyBudgetCents: Int = 0
     @AppStorage("dailyExcludedCategories", store: UserDefaults.standard)
@@ -30,21 +36,39 @@ struct DailyAllowanceView: View {
 
     private var snapshot: Result<DailyAllowanceResult, Error> {
         Result {
-            let events = try transactions.map { transaction -> DailyAllowanceEvent in
-                guard let date = transaction.date, transaction.amount.isFinite,
-                      transaction.amount >= 0 else {
+            let metadata = qianjiMetadata.first
+            let primaryBookID = metadata?.value(forKey: "primaryBookID") as? String
+            let sourceNamespace = metadata?.value(forKey: "sourceNamespace") as? String
+            let transactionsByID = Dictionary(transactions.compactMap { transaction in
+                transaction.id.map { ($0, transaction) }
+            }, uniquingKeysWith: { first, _ in first })
+            func event(for transaction: Transaction) throws -> DailyAllowanceEvent {
+                guard let date = transaction.date, transaction.amount.isFinite, transaction.amount >= 0,
+                      let cents = Int64(exactly: (transaction.amount * 100).rounded()) else {
                     throw AllowanceDisplayError.invalidTransaction
                 }
-                let rounded = (transaction.amount * 100).rounded()
-                guard let cents = Int64(exactly: rounded) else {
-                    throw AllowanceDisplayError.invalidTransaction
+                return DailyAllowanceEvent(date: date, category: transaction.category?.name ?? "未分类", amountCents: cents, kind: transaction.income ? .income : .expense)
+            }
+            var events = try transactions.filter { transaction in
+                guard transaction.value(forKey: "qianjiSourceKey") == nil else { return false }
+                guard let primaryBookID else { return true }
+                guard let category = transaction.category,
+                      let origin = QianjiCategoryCatalog.shared.record(for: category) else { return true }
+                return origin.bookId == primaryBookID
+            }.map { try event(for: $0) }
+            for source in qianjiSourceRecords {
+                guard source.value(forKey: "sourceNamespace") as? String == sourceNamespace,
+                      source.value(forKey: "bookID") as? String == primaryBookID,
+                      source.value(forKey: "currencyCode") as? String == "CNY",
+                      (source.value(forKey: "budgetExcluded") as? NSNumber)?.boolValue != true else { continue }
+                if let projectionID = source.value(forKey: "projectionID") as? UUID {
+                    // Local edits and deletions of an imported ordinary bill affect its budget.
+                    if let transaction = transactionsByID[projectionID] { events.append(try event(for: transaction)) }
+                } else {
+                    let amount = (source.value(forKey: "budgetExpenseCents") as? NSNumber)?.int64Value ?? 0
+                    guard amount > 0, let date = source.value(forKey: "occurredAt") as? Date else { continue }
+                    events.append(DailyAllowanceEvent(date: date, category: source.value(forKey: "categoryName") as? String ?? "未分类", amountCents: amount, kind: .expense))
                 }
-                return DailyAllowanceEvent(
-                    date: date,
-                    category: transaction.category?.name ?? "未分类",
-                    amountCents: cents,
-                    kind: transaction.income ? .income : .expense
-                )
             }
             return try DailyAllowanceCalculator.calculate(
                 monthlyBudgetCents: Int64(monthlyBudgetCents),
@@ -110,6 +134,23 @@ struct DailyAllowanceView: View {
                 .font(.subheadline.weight(.medium))
                 .background(Color.SecondaryBackground, in: RoundedRectangle(cornerRadius: 18))
 
+                if let metadata = qianjiMetadata.first {
+                    Button { showQianjiHistory = true } label: {
+                        HStack {
+                            Image(systemName: "books.vertical")
+                            Text("钱迹全部历史")
+                            Spacer()
+                            Text("\((metadata.value(forKey: "recordCount") as? NSNumber)?.int64Value ?? 0) 条")
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(16)
+                        .background(Color.SecondaryBackground, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                }
+                if let message = qianjiMigration.error {
+                    Text("钱迹导入未完成：\(message)").font(.footnote).foregroundColor(.red)
+                }
                 HubIncomeSummaryView(client: hubClient)
 
                 Text("按北京时间和本月账单计算。固定账单、工作成本单独预留；应用报表收益不会自动变成可花余额。")
@@ -123,6 +164,12 @@ struct DailyAllowanceView: View {
         }
         .background(Color.PrimaryBackground)
         .sheet(isPresented: $showSettings) { DailyAllowanceSettingsView() }
+        .sheet(isPresented: $showQianjiHistory) {
+            NavigationView {
+                QianjiHistoryView()
+                    .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { showQianjiHistory = false } } }
+            }
+        }
         .alert("今日额度怎么算", isPresented: $showCalculation) {
             Button("明白了", role: .cancel) {}
         } message: {

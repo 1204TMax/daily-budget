@@ -29,6 +29,7 @@ class OverallTransactionManager: ObservableObject {
 
 struct HomeView: View {
     @EnvironmentObject private var hubClient: HubIncomeClient
+    @ObservedObject private var qianjiMigration = QianjiMigration.shared
     @EnvironmentObject var appLockVM: AppLockViewModel
 
     @StateObject var toastPresenter = OverallToastPresenter()
@@ -183,7 +184,16 @@ struct HomeView: View {
             }
         }
         .task {
+            await qianjiMigration.bootstrapIfPresent(context: moc)
             if hubClient.isAuthenticated { await hubClient.refreshCategories() }
+        }
+        .overlay(alignment: .top) {
+            if qianjiMigration.isImporting {
+                HStack { ProgressView(); Text("正在导入钱迹记录…") }
+                    .padding(12)
+                    .background(Color.SettingsBackground, in: Capsule())
+                    .padding(.top, topEdge + 10)
+            }
         }
         .onOpenURL { url in
             if url.host == "search" {

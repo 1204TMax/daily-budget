@@ -104,6 +104,10 @@ class DataController: ObservableObject {
     // adding or deleting
 
     func deleteAll() {
+        for entityName in ["QianjiSourceRecord", "QianjiImportMetadata"] {
+            let request = NSFetchRequest<NSFetchRequestResult>(entityName: entityName)
+            _ = try? container.viewContext.executeAndMergeChanges(using: NSBatchDeleteRequest(fetchRequest: request))
+        }
         let fetchRequest1: NSFetchRequest<NSFetchRequestResult> = Transaction.fetchRequest()
         let batchDeleteRequest1 = NSBatchDeleteRequest(fetchRequest: fetchRequest1)
         _ = try? container.viewContext.executeAndMergeChanges(using: batchDeleteRequest1)
