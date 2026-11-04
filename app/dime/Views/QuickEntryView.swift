@@ -248,7 +248,8 @@ struct QuickEntryView: View {
     private var categoryGrid: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 6) {
-                if hubClient.isSyncingCategories || hubClient.categorySyncError != nil {
+                if hubClient.categorySyncError != nil
+                    || (hubClient.isSyncingCategories && !visibleCategories.isEmpty) {
                     categorySyncStatus
                 }
 
@@ -279,7 +280,7 @@ struct QuickEntryView: View {
                 } else {
                     LazyVGrid(
                         columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 2), count: 5),
-                        spacing: 12
+                        spacing: 8
                     ) {
                         ForEach(visibleCategories, id: \.id) { category in
                             categoryCell(category)
@@ -295,16 +296,28 @@ struct QuickEntryView: View {
     @ViewBuilder
     private var emptyCategories: some View {
         VStack(spacing: 9) {
-            if !catalog.isLoaded {
+            if hubClient.isSyncingCategories {
                 ProgressView()
                 Text("正在加载钱迹分类…")
                     .font(.system(size: 14, design: .rounded))
                     .foregroundColor(Color(uiColor: .secondaryLabel))
+            } else if !hubClient.isAuthenticated {
+                Image(systemName: "link")
+                    .font(.system(size: 22))
+                    .foregroundColor(Color(uiColor: .tertiaryLabel))
+                Text("先连接工作台，自动同步钱迹分类")
+                    .font(.system(size: 14, design: .rounded))
+                    .foregroundColor(Color(uiColor: .secondaryLabel))
+                    .multilineTextAlignment(.center)
+                Button("连接工作台并同步分类") { requestCategorySync() }
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundColor(tint)
+                    .frame(minHeight: 44)
             } else {
                 Image(systemName: "square.grid.2x2")
                     .font(.system(size: 22))
                     .foregroundColor(Color(uiColor: .tertiaryLabel))
-                Text(catalog.errorMessage ?? "当前账本没有此类分类")
+                Text(catalog.errorMessage ?? (catalog.books.isEmpty ? "尚未同步分类" : "当前账本没有此类分类"))
                     .font(.system(size: 14, design: .rounded))
                     .foregroundColor(Color(uiColor: .secondaryLabel))
                     .multilineTextAlignment(.center)
@@ -359,7 +372,7 @@ struct QuickEntryView: View {
             selectedCategoryID = category.id
             if childrenExist { categoryPath.append(category) }
         } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 3) {
                 ZStack {
                     Circle()
                         .fill(isSelected ? tint : secondaryBackground)
@@ -373,7 +386,7 @@ struct QuickEntryView: View {
                             .foregroundColor(isSelected ? .white : Color(uiColor: .tertiaryLabel))
                     }
                 }
-                .frame(width: 42, height: 42)
+                .frame(width: 40, height: 40)
 
                 Text(category.name)
                     .font(.system(size: 13, weight: isSelected ? .medium : .regular, design: .rounded))
@@ -382,7 +395,7 @@ struct QuickEntryView: View {
                     .minimumScaleFactor(0.72)
                     .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity, minHeight: 67)
+            .frame(maxWidth: .infinity, minHeight: 61)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -444,12 +457,6 @@ struct QuickEntryView: View {
                 }
                 chip(title: dateTitle, symbol: "calendar") {
                     showDatePicker = true
-                }
-                chip(title: "不计资产", symbol: "tray") {
-                    presentAlert(
-                        title: "本条不计入资产",
-                        message: "当前版本只记录收支，没有接入真实账户或余额宝资产。"
-                    )
                 }
             }
             .padding(.vertical, 1)
@@ -544,7 +551,7 @@ struct QuickEntryView: View {
                 case .add:
                     Text("+").font(.system(size: 27, weight: .regular, design: .rounded))
                 case .record:
-                    Text("再记").font(.system(size: 16, weight: .medium, design: .rounded))
+                    Text("保存并再记").font(.system(size: 13, weight: .medium, design: .rounded))
                 case .decimal:
                     Text(".").font(.system(size: 27, weight: .regular, design: .rounded))
                 case .save:
@@ -560,7 +567,7 @@ struct QuickEntryView: View {
         .buttonStyle(.plain)
         .disabled(isSaving)
         .accessibilityLabel(key.accessibilityTitle)
-        .accessibilityHint(key == .record ? "保存后清空金额和备注，可继续记录" : "")
+        .accessibilityHint(key == .record ? "保存当前账单后清空金额和备注，可继续记录" : "")
     }
 
     private func handle(_ key: QuickEntryKey) {
@@ -780,7 +787,7 @@ private enum QuickEntryKey: Identifiable, Equatable {
         case .delete: return "删除最后一位"
         case .subtract: return "减号"
         case .add: return "加号"
-        case .record: return "再记"
+        case .record: return "保存并再记"
         case .decimal: return "小数点"
         case .save: return "保存账单"
         }
