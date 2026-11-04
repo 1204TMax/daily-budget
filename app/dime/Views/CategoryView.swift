@@ -41,7 +41,7 @@ struct CategoryView: View {
 
             HStack {
                 HStack(spacing: 0) {
-                    Text("Expense")
+                    Text("支出")
                         .font(.system(.body, design: .rounded).weight(.semibold))
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                        .font(.system(size: 18, weight: .semibold, design: .rounded))
@@ -64,7 +64,7 @@ struct CategoryView: View {
                             }
                         }
 
-                    Text("Income")
+                    Text("收入")
                         .font(.system(.body, design: .rounded).weight(.semibold))
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                        .font(.system(size: 18, weight: .semibold, design: .rounded))
@@ -99,7 +99,7 @@ struct CategoryView: View {
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                        .font(.system(size: 14.5, weight: .semibold, design: .rounded))
 
-                    Text("New")
+                    Text("新建")
                         .font(.system(.body, design: .rounded).weight(.semibold))
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                        .font(.system(size: 18, weight: .semibold, design: .rounded))
@@ -115,7 +115,7 @@ struct CategoryView: View {
                     if disabled {
                         showToast = true
                         toastImage = "exclamationmark.triangle.fill"
-                        toastTitle = "Limit Exceeded"
+                        toastTitle = "分类数量已达上限"
                         positive = false
                     } else {
                         newCategory = true
@@ -165,7 +165,7 @@ struct CategoryListView: View {
     @State private var deleteMode = false
     @State private var toDelete: Category?
     var alertMessage: String {
-        "Delete '" + (toDelete?.wrappedName ?? "") + "'?"
+        "删除“\(toDelete?.wrappedName ?? "")”吗？"
     }
 
     // edit mode
@@ -183,9 +183,9 @@ struct CategoryListView: View {
 
     var sectionHeader: LocalizedStringKey {
         if income {
-            return "INCOME CATEGORIES"
+            return "收入分类"
         } else {
-            return "EXPENSE CATEGORIES"
+            return "支出分类"
         }
     }
 
@@ -296,7 +296,7 @@ struct CategoryListView: View {
                     .frame(height: 35)
                     .frame(maxWidth: .infinity)
                     .overlay {
-                        Text("Categories")
+                        Text("分类")
                             .font(.system(.title3, design: .rounded).weight(.medium))
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                            .font(.system(size: 20, weight: .medium, design: .rounded))
@@ -394,7 +394,7 @@ struct CategoryListView: View {
                     .frame(height: 35)
                     .frame(maxWidth: .infinity)
                     .overlay {
-                        Text("Categories")
+                        Text("分类")
                             .font(.system(.title3, design: .rounded).weight(mode == .settings ? .semibold : .medium))
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                            .font(.system(size: 20, weight: mode == .settings ? .semibold : .medium, design: .rounded))
@@ -417,9 +417,9 @@ struct CategoryListView: View {
 
                                     Group {
                                         if income {
-                                            Text("no_income_categories")
+                                            Text("还没有收入分类，点击“新建”添加。")
                                         } else {
-                                            Text("no_expense_categories")
+                                            Text("还没有支出分类，点击“新建”添加。")
                                         }
                                     }
                                     .font(.system(.body, design: .rounded).weight(.medium))
@@ -493,7 +493,7 @@ struct CategoryListView: View {
                     .environment(\.editMode, .constant(self.isEditing ? EditMode.active : EditMode.inactive))
                 } else {
                     List {
-                        Section(header: Text("\(income ? "INCOME" : "EXPENSE") CATEGORIES").foregroundColor(Color.SubtitleText)) {
+                        Section(header: Text(income ? "收入分类" : "支出分类").foregroundColor(Color.SubtitleText)) {
                             if categories.isEmpty {
                                 VStack(spacing: 10) {
                                     Image(systemName: "tray")
@@ -502,7 +502,7 @@ struct CategoryListView: View {
 //                                        .font(.system(size: 37, weight: .light))
                                         .foregroundColor(Color.SubtitleText)
 
-                                    Text("No \(income ? "income" : "expense") categories found,\nclick the 'New' button to add some.")
+                                    Text(income ? "还没有收入分类，点击“新建”添加。" : "还没有支出分类，点击“新建”添加。")
                                         .font(.system(.body, design: .rounded).weight(.medium))
                                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                                        .font(.system(size: 17, weight: .medium, design: .rounded))
@@ -593,11 +593,11 @@ struct CategoryListView: View {
                     }
 
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text("Delete '\(toDelete?.wrappedName ?? "")'?")
+                    Text("删除“\(toDelete?.wrappedName ?? "")”吗？")
                         .font(.system(size: 20, weight: .medium, design: .rounded))
                         .foregroundColor(.PrimaryText)
 
-                    Text("This action cannot be undone, and all \(toDelete?.wrappedName ?? "") transactions would be deleted.")
+                    Text("此操作无法撤销，分类“\(toDelete?.wrappedName ?? "")”下的所有账单也会一并删除。")
                         .font(.system(size: 16, weight: .medium, design: .rounded))
                         .foregroundColor(.SubtitleText)
                         .padding(.bottom, 15)
@@ -615,7 +615,7 @@ struct CategoryListView: View {
                         deleteMode = false
 
                     } label: {
-                        Text("Delete")
+                        Text("删除")
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
                             .foregroundColor(.white)
                             .frame(height: 45)
@@ -631,7 +631,7 @@ struct CategoryListView: View {
                         }
 
                     } label: {
-                        Text("Cancel")
+                        Text("取消")
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
                             .foregroundColor(Color.PrimaryText.opacity(0.9))
                             .frame(height: 45)
@@ -689,7 +689,7 @@ struct CategoryListView: View {
         }
         .onChange(of: showSuggestions) { newValue in
             if !newValue {
-                toastTitle = "Suggestions Hidden"
+                toastTitle = "已隐藏推荐分类"
                 toastImage = "eye.slash"
                 showToast = true
                 positive = true
@@ -819,20 +819,20 @@ struct NewCategoryAlert: View {
                         .frame(maxWidth: 200)
                     } else {
                         if expenseCategories.count == 24 {
-                            Text("Income Category")
+                            Text("收入分类")
                                 .font(.system(.body, design: .rounded).weight(.semibold))
                                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                                .font(.system(size: 18, weight: .semibold, design: .rounded))
                                 .padding(.top, 4)
                         } else if budgetMode {
-                            Text("Expense Category")
+                            Text("支出分类")
                                 .font(.system(.body, design: .rounded).weight(.semibold))
                                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                                .font(.system(size: 18, weight: .semibold, design: .rounded))
                                 .padding(.top, 4)
                         } else {
                             HStack(spacing: 0) {
-                                Text("Expense")
+                                Text("支出")
                                     .font(.system(.callout, design: .rounded).weight(.semibold))
                                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
@@ -855,7 +855,7 @@ struct NewCategoryAlert: View {
                                         }
                                     }
 
-                                Text("Income")
+                                Text("收入")
                                     .font(.system(.callout, design: .rounded).weight(.semibold))
                                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
@@ -986,7 +986,7 @@ struct NewCategoryAlert: View {
 //                                }
 //                        }
 //                    }
-                    NormalTextField(text: $newName, placeholder: "Category Name", action: verification)
+                    NormalTextField(text: $newName, placeholder: "分类名称", action: verification)
                         .focused($focusedField, equals: .name)
                         .padding(.horizontal, 15)
                         .padding(.vertical, 5)
@@ -1066,28 +1066,28 @@ struct NewCategoryAlert: View {
 
             switch outcome {
             case .incomplete:
-                toastTitle = "Incomplete Entry"
+                toastTitle = "信息填写不完整"
                 toastImage = "questionmark.app"
             case .missingEmoji:
-                toastTitle = "Missing Emoji"
+                toastTitle = "请填写表情符号"
                 toastImage = "person.fill"
 
                 focusedField = .emoji
             case .missingName:
-                toastTitle = "Missing Name"
+                toastTitle = "请填写分类名称"
                 toastImage = "character.cursor.ibeam"
 
                 focusedField = .name
             case .duplicate:
-                toastTitle = "Duplicate Found"
+                toastTitle = "分类信息重复"
                 toastImage = "externaldrive"
             case .duplicateEmoji:
-                toastTitle = "Duplicate Emoji"
+                toastTitle = "该表情符号已用于其他分类"
                 toastImage = "person.fill"
 
                 focusedField = .emoji
             case .duplicateName:
-                toastTitle = "Duplicate Name"
+                toastTitle = "分类名称已存在"
                 toastImage = "character.cursor.ibeam"
 
                 focusedField = .name
@@ -1099,7 +1099,7 @@ struct NewCategoryAlert: View {
             showToast = true
 
         } else {
-            toastTitle = "Added \(newName)"
+            toastTitle = "已添加「\(newName)」"
 
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
@@ -1252,7 +1252,7 @@ struct EditCategoryAlert: View {
     @State private var deleteMode = false
     @State private var toDelete: Category?
     var alertMessage: String {
-        "Delete '" + (toDelete?.wrappedName ?? "") + "'?"
+        "删除“\(toDelete?.wrappedName ?? "")”吗？"
     }
 
     @State var showNativePicker: Bool = false
@@ -1297,7 +1297,7 @@ struct EditCategoryAlert: View {
                         .transition(AnyTransition.opacity.combined(with: .move(edge: .top)))
                         .frame(maxWidth: 200)
                     } else {
-                        Text(toEdit.income ? "Income" : "Expense")
+                        Text(toEdit.income ? "收入" : "支出")
                             .font(.system(.body, design: .rounded).weight(.semibold))
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                            .font(.system(size: 18, weight: .semibold, design: .rounded))
@@ -1387,7 +1387,7 @@ struct EditCategoryAlert: View {
                         }
                     }
 
-                    NormalTextField(text: $newName, placeholder: "Category Name", action: verification)
+                    NormalTextField(text: $newName, placeholder: "分类名称", action: verification)
                         .focused($focusedField, equals: .name)
                         .padding(.horizontal, 15)
                         .padding(.vertical, 5)
@@ -1461,28 +1461,28 @@ struct EditCategoryAlert: View {
 
             switch outcome {
             case .incomplete:
-                toastTitle = "Incomplete Entry"
+                toastTitle = "信息填写不完整"
                 toastImage = "questionmark.app"
             case .missingEmoji:
-                toastTitle = "Missing Emoji"
+                toastTitle = "请填写表情符号"
                 toastImage = "person.fill"
 
                 focusedField = .emoji
             case .missingName:
-                toastTitle = "Missing Name"
+                toastTitle = "请填写分类名称"
                 toastImage = "character.cursor.ibeam"
 
                 focusedField = .name
             case .duplicate:
-                toastTitle = "Duplicate Found"
+                toastTitle = "分类信息重复"
                 toastImage = "externaldrive"
             case .duplicateEmoji:
-                toastTitle = "Duplicate Emoji"
+                toastTitle = "该表情符号已用于其他分类"
                 toastImage = "person.fill"
 
                 focusedField = .emoji
             case .duplicateName:
-                toastTitle = "Duplicate Name"
+                toastTitle = "分类名称已存在"
                 toastImage = "character.cursor.ibeam"
 
                 focusedField = .name
@@ -1508,7 +1508,7 @@ struct EditCategoryAlert: View {
                 dataController.save()
             }
 
-            rootToastTitle = "Edited \(newName)"
+            rootToastTitle = "已修改「\(newName)」"
             rootToastImage = "checkmark.circle.fill"
             positive = true
             showRootToast = true
@@ -1542,13 +1542,13 @@ struct DeleteCategoryAlert: View {
                 }
 
             VStack(alignment: .leading, spacing: 1.5) {
-                Text("Delete '\(toDelete.wrappedName)'?")
+                Text("删除“\(toDelete.wrappedName)”吗？")
                     .font(.system(.title2, design: .rounded).weight(.medium))
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                    .font(.system(size: 20, weight: .medium, design: .rounded))
                     .foregroundColor(.PrimaryText)
 
-                Text("This action cannot be undone.")
+                Text("此操作无法撤销。")
                     .font(.system(.title3, design: .rounded).weight(.medium))
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                    .font(.system(size: 16, weight: .medium, design: .rounded))
@@ -1568,7 +1568,7 @@ struct DeleteCategoryAlert: View {
                     }
 
                 } label: {
-                    Text("Delete")
+                    Text("删除")
                         .font(.system(.title3, design: .rounded).weight(.semibold))
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .foregroundColor(.white)
@@ -1584,7 +1584,7 @@ struct DeleteCategoryAlert: View {
                     }
 
                 } label: {
-                    Text("Cancel")
+                    Text("取消")
                         .font(.system(.title3, design: .rounded).weight(.semibold))
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 //                        .font(.system(size: 20, weight: .semibold, design: .rounded))
@@ -1684,7 +1684,7 @@ struct SuggestedCategoriesView: View {
 
     var body: some View {
         if !suggestions.isEmpty {
-            Section(header: Text("SUGGESTED").foregroundColor(Color.SubtitleText)) {
+            Section(header: Text("推荐分类").foregroundColor(Color.SubtitleText)) {
                 ForEach(suggestions, id: \.self) { category in
                     HStack(spacing: 8) {
                         Text(category.emoji)

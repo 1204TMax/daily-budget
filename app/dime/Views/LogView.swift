@@ -1231,9 +1231,7 @@ struct SingleTransactionView: View {
                 .offset(x: max(-80, offset))
 
             HStack(spacing: 12) {
-                EmojiLogView(emoji: (transaction.category?.wrappedEmoji ?? ""),
-                             colour: (transaction.category?.wrappedColour ?? "#FFFFFF"), future: future)
-                    .fixedSize(horizontal: true, vertical: true)
+                CategoryBadge(name: transaction.wrappedCategoryName)
                     .overlay(alignment: .bottomTrailing) {
                         if transaction.recurringType > 0 {
                             Image(systemName: "arrow.clockwise")

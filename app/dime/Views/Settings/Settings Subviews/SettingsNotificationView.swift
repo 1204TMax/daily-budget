@@ -24,7 +24,7 @@ struct SettingsNotificationsView: View {
 
   var body: some View {
     VStack {
-      Text("Notifications")
+      Text("提醒")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .foregroundColor(Color.PrimaryText)
         .frame(maxWidth: .infinity)
@@ -39,7 +39,7 @@ struct SettingsNotificationsView: View {
 
       VStack(spacing: 0) {
         HStack {
-          Text("Enable Notifications")
+          Text("开启提醒")
             .font(.system(.body, design: .rounded))
             .foregroundColor(Color.PrimaryText)
 
@@ -107,7 +107,7 @@ struct SettingsNotificationsView: View {
       if showNotifications {
         VStack(spacing: 0) {
           HStack {
-            Text("Every morning (8:00 AM)")
+            Text("每天早上 8:00")
               .font(.system(.body, design: .rounded))
               .foregroundColor(Color.PrimaryText)
 
@@ -133,7 +133,7 @@ struct SettingsNotificationsView: View {
           }
 
           HStack {
-            Text("Every evening (8:00 PM)")
+            Text("每天晚上 20:00")
               .font(.system(.body, design: .rounded))
               .foregroundColor(Color.PrimaryText)
 
@@ -159,7 +159,7 @@ struct SettingsNotificationsView: View {
           }
 
           HStack {
-            Text("Custom Time")
+            Text("自定义时间")
               .font(.system(.body, design: .rounded))
               .foregroundColor(Color.PrimaryText)
 
@@ -167,7 +167,7 @@ struct SettingsNotificationsView: View {
 
             if option == 3 {
               DatePicker(
-                "Custom notification time", selection: $customTime,
+                "自定义提醒时间", selection: $customTime,
                 displayedComponents: .hourAndMinute
               )
               .labelsHidden()
@@ -243,8 +243,8 @@ func newNotification() {
   UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
 
   let content = UNMutableNotificationContent()
-  content.title = String(localized: "Keep the streak going!")
-  content.subtitle = String(localized: "Remember to input your expenses today.")
+  content.title = "继续保持记录吧！"
+  content.subtitle = "记得记录今天的支出。"
   content.sound = UNNotificationSound.default
 
   // show this notification five seconds from now

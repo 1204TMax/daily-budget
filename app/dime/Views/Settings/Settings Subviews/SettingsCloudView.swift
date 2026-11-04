@@ -15,7 +15,7 @@ struct SettingsCloudView: View {
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("iCloud Sync")
+      Text("iCloud 同步")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         //                .font(.system(size: 20, weight: .semibold, design: .rounded))
@@ -32,7 +32,7 @@ struct SettingsCloudView: View {
 
       VStack(spacing: 0) {
         HStack {
-          Text("Enable Sync")
+          Text("开启同步")
             .font(.system(.body, design: .rounded))
             .foregroundColor(Color.PrimaryText)
 
@@ -62,7 +62,7 @@ struct SettingsCloudView: View {
       .padding(.horizontal, 15)
       .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
 
-      Text("Close and reload app for change to take effect.")
+      Text("关闭并重新打开应用后，更改才会生效。")
         .font(.system(.caption, design: .rounded).weight(.medium))
         .multilineTextAlignment(.leading)
         .foregroundColor(Color.SubtitleText)

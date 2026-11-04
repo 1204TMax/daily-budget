@@ -25,17 +25,17 @@ struct SettingsAppIconView: View {
       actualFileName: "AppIcon", exampleFileName: "BudgetAppIconPreview", displayName: "每日预算",
       displaySubtitle: "蓝色账本与预算符号"),
     AppIconBundle(
-      actualFileName: "AppIcon1", exampleFileName: "AppIcon1_EG", displayName: "V2.0",
-      displaySubtitle: "Designed by the brilliant @rudra_dsigns, check out his work on Twitter."),
+      actualFileName: "AppIcon1", exampleFileName: "AppIcon1_EG", displayName: "2.0 版",
+      displaySubtitle: "由 @rudra_dsigns 设计，作品可在 X 上查看。"),
     AppIconBundle(
-      actualFileName: "AppIcon2", exampleFileName: "AppIcon2_EG", displayName: "Unicorn",
-      displaySubtitle: "Dime definitely isn't becoming one but it never hurts to keep dreaming."),
+      actualFileName: "AppIcon2", exampleFileName: "AppIcon2_EG", displayName: "独角兽",
+      displaySubtitle: "每日预算当然不会变成独角兽，不过留点想象也无妨。"),
     AppIconBundle(
-      actualFileName: "AppIcon3", exampleFileName: "AppIcon3_EG", displayName: "V1.5",
-      displaySubtitle: "An early prototype also designed by @rudra_dsigns that I kinda fancy."),
+      actualFileName: "AppIcon3", exampleFileName: "AppIcon3_EG", displayName: "1.5 版",
+      displaySubtitle: "也是 @rudra_dsigns 设计的早期原型，我很喜欢。"),
     AppIconBundle(
-      actualFileName: "AppIcon4", exampleFileName: "AppIcon4_EG", displayName: "O.G.",
-      displaySubtitle: "Haphazardly put together in under 30 minutes, the original Dime icon.")
+      actualFileName: "AppIcon4", exampleFileName: "AppIcon4_EG", displayName: "经典版",
+      displaySubtitle: "不到 30 分钟匆忙完成的每日预算最初版本图标。")
   ]
 
   @State private var position: Int?
@@ -44,7 +44,7 @@ struct SettingsAppIconView: View {
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("App 图标")
+      Text("应用图标")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .foregroundColor(Color.PrimaryText)
         .frame(maxWidth: .infinity)

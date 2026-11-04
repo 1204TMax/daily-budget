@@ -20,7 +20,7 @@ struct SettingsCurrencyView: View {
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("Currencies")
+      Text("币种")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .foregroundColor(Color.PrimaryText)
         .frame(maxWidth: .infinity)
@@ -44,7 +44,7 @@ struct SettingsCurrencyView: View {
                   .lineLimit(1)
                   //                                    .layoutPriority(1)
                   .frame(width: dynamicTypeSize > .xLarge ? 55 : 45, alignment: .leading)
-                Text(currency.name)
+                Text(Locale(identifier: "zh_CN").localizedString(forCurrencyCode: currency.code) ?? currency.name)
                   .font(.system(.body, design: .rounded))
                   .foregroundColor(Color.PrimaryText)
                   .lineLimit(1)

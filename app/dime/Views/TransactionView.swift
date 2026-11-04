@@ -596,8 +596,7 @@ struct TransactionView: View {
                                 } else {
                                     if let unwrappedCategory = category {
                                         HStack(spacing: 5) {
-                                            Text(unwrappedCategory.wrappedEmoji)
-                                                .font(.system(.footnote, design: .rounded).weight(.semibold))
+                                            CategoryBadge(name: unwrappedCategory.wrappedName, size: 24)
 
                                             Text(unwrappedCategory.wrappedName)
                                                 .font(.system(.body, design: .rounded).weight(.semibold))
@@ -1319,9 +1318,7 @@ struct CategoryPickerView: View {
                             ForEach(categories) { item in
                                 if item != initialCategory {
                                     HStack(spacing: 7) {
-                                        Text(item.wrappedEmoji)
-                                            .font(.system(.footnote, design: .rounded))
-                                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                                        CategoryBadge(name: item.wrappedName, size: 24)
                                         //                                                    .font(.system(size: 14))
                                         Text(item.wrappedName)
                                             .font(.system(.body, design: .rounded).weight(.semibold))

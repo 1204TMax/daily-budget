@@ -21,11 +21,11 @@ struct SettingsView: View {
   var colourScheme: Int = 0
   var colourSchemeString: String {
     if colourScheme == 1 {
-      return String(localized: "Light")
+      return "浅色"
     } else if colourScheme == 2 {
-      return String(localized: "Dark")
+      return "深色"
     } else {
-      return String(localized: "System")
+      return "跟随系统"
     }
   }
 
@@ -33,13 +33,15 @@ struct SettingsView: View {
   var activeIcon: String = "AppIcon"
   var appIconString: String {
     if activeIcon == "AppIcon1" {
-      return "v2.0"
+      return "2.0 版"
     } else if activeIcon == "AppIcon2" {
-      return "Unicorn"
+      return "独角兽"
     } else if activeIcon == "AppIcon3" {
-      return "v1.5"
+      return "1.5 版"
+    } else if activeIcon == "AppIcon4" {
+      return "经典版"
     } else {
-      return "O.G."
+      return "每日预算"
     }
   }
 
@@ -47,9 +49,9 @@ struct SettingsView: View {
   var firstWeekday: Int = 1
   var firstWeekdayString: String {
     if firstWeekday == 1 {
-      return String(localized: "Sunday")
+      return "星期日"
     } else {
-      return String(localized: "Monday")
+      return "星期一"
     }
   }
 
@@ -60,14 +62,14 @@ struct SettingsView: View {
   var notificationString: String {
     if showNotifications {
       if option == 1 {
-        return String(localized: "Mornings")
+        return "早上"
       } else if option == 2 {
-        return String(localized: "Evenings")
+        return "晚上"
       } else {
-        return String(localized: "Custom")
+        return "自定义时间"
       }
     } else {
-      return String(localized: "Off")
+      return "已关闭"
     }
   }
 
@@ -75,18 +77,18 @@ struct SettingsView: View {
   @Namespace var animation
 
   @Environment(\.openURL) var openURL
-  let supportEmail = SupportEmail(toAddress: "rafasohhh@gmail.com", subject: "Support Email")
+  let supportEmail = SupportEmail(toAddress: "rafasohhh@gmail.com", subject: "问题反馈")
   let featureRequestEmail = SupportEmail(
-    toAddress: "rafasohhh@gmail.com", subject: "Feature Request")
+    toAddress: "rafasohhh@gmail.com", subject: "功能建议")
 
   @AppStorage("numberEntryType", store: UserDefaults.standard)
   var numberEntryType: Int = 2
 
   var numberEntryString: String {
     if numberEntryType == 1 {
-      return String(localized: "Type 1")
+      return "自动补小数点"
     } else {
-      return String(localized: "Type 2")
+      return "整数金额"
     }
   }
 
@@ -111,9 +113,9 @@ struct SettingsView: View {
 
   var upcomingString: String {
     if showUpcoming {
-      return String(localized: "Shown")
+      return "显示"
     } else {
-      return String(localized: "Hidden")
+      return "隐藏"
     }
   }
 
@@ -122,11 +124,11 @@ struct SettingsView: View {
 
     var hapticString: String {
       if hapticType == 0 {
-        return String(localized: "None")
+        return "关闭"
       } else if hapticType == 1 {
-        return String(localized: "Subtle")
+        return "轻柔"
       } else {
-        return String(localized: "Excessive")
+        return "强烈"
       }
     }
 
@@ -145,7 +147,7 @@ struct SettingsView: View {
     NavigationView {
       VStack {
         HStack {
-          Text("Settings")
+          Text("设置")
             .font(.system(.title, design: .rounded).weight(.semibold))
 
             //                        .font(.system(size: 25, weight: .semibold, design: .rounded))
@@ -158,7 +160,7 @@ struct SettingsView: View {
 
         ScrollView(showsIndicators: false) {
           VStack(spacing: 5) {
-            Text("GENERAL")
+            Text("常用")
               .font(.system(.footnote, design: .rounded).weight(.semibold))
 
               //                            .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -170,7 +172,7 @@ struct SettingsView: View {
 
               NavigationLink(destination: SettingsNotificationsView()) {
                 SettingsRowView(
-                  systemImage: "bell.fill", title: "Notifications", colour: 102,
+                  systemImage: "bell.fill", title: "提醒", colour: 102,
                   optionalText: notificationString)
               }
 
@@ -192,19 +194,19 @@ struct SettingsView: View {
                   }
               ) {
                 SettingsRowView(
-                  systemImage: "keyboard.fill", title: "Number Entry", colour: 104,
+                  systemImage: "keyboard.fill", title: "数字输入方式", colour: 104,
                   optionalText: numberEntryString)
               }
 
               ToggleRow(
-                icon: "faceid", color: "105", text: "Authentication",
+                icon: "faceid", color: "105", text: "应用锁",
                 bool: appLockVM.isAppLockEnabled,
                 onTap: {
                   appLockVM.appLockStateChange(appLockState: !appLockVM.isAppLockEnabled)
                 })
 
               ToggleRow(
-                icon: "banknote.fill", color: "106", text: "Income Tracking", bool: incomeTracking,
+                icon: "banknote.fill", color: "106", text: "记录收入", bool: incomeTracking,
                 onTap: {
                   incomeTracking.toggle()
 
@@ -217,7 +219,7 @@ struct SettingsView: View {
                 })
 
               NavigationLink(destination: SettingsWeekStartView()) {
-                SettingsRowView(systemImage: "calendar", title: "Time Frames", colour: 109)
+                SettingsRowView(systemImage: "calendar", title: "周期设置", colour: 109)
               }
                 
             }
@@ -237,7 +239,7 @@ struct SettingsView: View {
           }
 
           VStack(spacing: 5) {
-            Text("APPEARANCE")
+            Text("外观")
               .font(.system(.footnote, design: .rounded).weight(.semibold))
 
               //                            .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -248,36 +250,36 @@ struct SettingsView: View {
             VStack(spacing: 13) {
               NavigationLink(destination: SettingsAppearanceView()) {
                 SettingsRowView(
-                  systemImage: "circle.righthalf.filled", title: "Theme", colour: 100,
+                  systemImage: "circle.righthalf.filled", title: "主题", colour: 100,
                   optionalText: colourSchemeString)
               }
 
               NavigationLink(destination: SettingsAppIconView()) {
                 SettingsRowView(
-                  systemImage: "app.badge.fill", title: "App Icon", colour: 101,
+                  systemImage: "app.badge.fill", title: "应用图标", colour: 101,
                   optionalText: appIconString)
               }
 
               ToggleRow(
-                icon: "centsign.circle.fill", color: "107", text: "Display Cents", bool: showCents,
+                icon: "centsign.circle.fill", color: "107", text: "显示小数位", bool: showCents,
                 onTap: {
                   showCents.toggle()
                 })
 
               NavigationLink(destination: SettingsUpcomingView()) {
                 SettingsRowView(
-                  systemImage: "sun.min.fill", title: "Upcoming Logs", colour: 108,
+                  systemImage: "sun.min.fill", title: "未来账单", colour: 108,
                   optionalText: upcomingString)
               }
                 
               ToggleRow(
-                icon: "plusminus", color: "123", text: "Display +/- Symbol", bool: showExpenseOrIncomeSign,
+                icon: "plusminus", color: "123", text: "显示收支符号", bool: showExpenseOrIncomeSign,
                 onTap: {
                     showExpenseOrIncomeSign.toggle()
                 })
 
               ToggleRow(
-                icon: "hare.fill", color: "121", text: "Animated Charts", bool: animated, smaller: true,
+                icon: "hare.fill", color: "121", text: "图表动画", bool: animated, smaller: true,
                 onTap: {
                   animated.toggle()
                 })
@@ -299,7 +301,7 @@ struct SettingsView: View {
           }
 
           VStack(spacing: 5) {
-            Text("DATA")
+            Text("数据")
               .font(.system(.footnote, design: .rounded).weight(.semibold))
 
               //                            .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -323,7 +325,12 @@ struct SettingsView: View {
 
               ) {
                 SettingsRowView(
-                  systemImage: "rectangle.grid.2x2.fill", title: "Categories", colour: 110)
+                  systemImage: "rectangle.grid.2x2.fill", title: "分类管理", colour: 110)
+              }
+
+              NavigationLink(destination: QianjiHistoryView().navigationBarHidden(false)) {
+                SettingsRowView(
+                  systemImage: "clock.arrow.circlepath", title: "钱迹导入历史", colour: 130)
               }
 
               SettingsRowView(
@@ -339,18 +346,18 @@ struct SettingsView: View {
                 showImportGuide = true
               } label: {
                 SettingsRowView(
-                  systemImage: "square.and.arrow.down.fill", title: "Import Data", colour: 112)
+                  systemImage: "square.and.arrow.down.fill", title: "导入账单", colour: 112)
               }
 
               Button {
                 exportData()
               } label: {
                 SettingsRowView(
-                  systemImage: "square.and.arrow.up.fill", title: "Export Data", colour: 113)
+                  systemImage: "square.and.arrow.up.fill", title: "导出账单", colour: 113)
               }
 
               NavigationLink(destination: SettingsEraseView()) {
-                SettingsRowView(systemImage: "xmark.bin.fill", title: "Erase Data", colour: 114)
+                SettingsRowView(systemImage: "xmark.bin.fill", title: "删除数据", colour: 114)
               }
             }
             .padding(10)
@@ -360,7 +367,7 @@ struct SettingsView: View {
           .padding(.bottom, 25)
 
           VStack(spacing: 5) {
-            Text("OTHERS")
+            Text("其他")
               .font(.system(.footnote, design: .rounded).weight(.semibold))
 
               //                            .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -372,25 +379,25 @@ struct SettingsView: View {
 
                 NavigationLink(destination: SettingsHapticsView()) {
                   SettingsRowView(
-                    systemImage: "hand.tap.fill", title: "Haptics", colour: 100,
+                    systemImage: "hand.tap.fill", title: "触感反馈", colour: 100,
                     optionalText: hapticString)
                 }
 
               NavigationLink(destination: SettingsGoofyView()) {
-                SettingsRowView(systemImage: "flame.fill", title: "Feature Lab", colour: 122)
+                SettingsRowView(systemImage: "flame.fill", title: "功能实验室", colour: 122)
               }
 
               Button {
                 supportEmail.send(openURL: openURL)
               } label: {
-                SettingsRowView(systemImage: "ladybug.fill", title: "Report Bug", colour: 124)
+                SettingsRowView(systemImage: "ladybug.fill", title: "反馈问题", colour: 124)
               }
 
               Button {
                 featureRequestEmail.send(openURL: openURL)
               } label: {
                 SettingsRowView(
-                  systemImage: "hand.wave.fill", title: "Feature Request", colour: 125)
+                  systemImage: "hand.wave.fill", title: "功能建议", colour: 125)
               }
 
               Button {
@@ -399,13 +406,13 @@ struct SettingsView: View {
                 else { fatalError("Expected a valid URL") }
                 UIApplication.shared.open(writeReviewURL, options: [:], completionHandler: nil)
               } label: {
-                SettingsRowView(systemImage: "star.fill", title: "Rate on App Store", colour: 126)
+                SettingsRowView(systemImage: "star.fill", title: "前往 App Store 评分", colour: 126)
               }
 
               Button {
                 shareSheet(url: "https://apps.apple.com/app/id1635280255")
               } label: {
-                SettingsRowView(systemImage: "shareplay", title: "Share with Friends", colour: 127)
+                SettingsRowView(systemImage: "shareplay", title: "推荐给朋友", colour: 127)
               }
 
               Button {
@@ -413,7 +420,7 @@ struct SettingsView: View {
                   UIApplication.shared.open(url)
                 }
               } label: {
-                SettingsRowView(systemImage: "bird.fill", title: "Follow Dime on X", colour: 128)
+                SettingsRowView(systemImage: "bird.fill", title: "在 X 上关注 Dime", colour: 128)
                   .frame(maxWidth: .infinity)
               }
 
@@ -423,7 +430,7 @@ struct SettingsView: View {
                 }
               } label: {
                 SettingsRowView(
-                  systemImage: "camera.fill", title: "Follow Rafael on X", colour: 129)
+                  systemImage: "camera.fill", title: "在 X 上关注 Rafael", colour: 129)
               }
             }
             .padding(10)
@@ -434,7 +441,7 @@ struct SettingsView: View {
 
           VStack(spacing: 5) {
             HStack(spacing: 3) {
-              Text("Version \(UIApplication.appVersion ?? "") (\(UIApplication.buildNumber ?? ""))")
+              Text("版本 \(UIApplication.appVersion ?? "") (\(UIApplication.buildNumber ?? ""))")
                 .font(.system(.footnote, design: .rounded).weight(.medium))
 
                 //                                .font(.system(size: 14, weight: .medium, design: .rounded))
@@ -445,7 +452,7 @@ struct SettingsView: View {
 
                 .foregroundColor(Color.SubtitleText)
 
-              Text("What's New")
+              Text("更新内容")
                 .font(.system(.footnote, design: .rounded).weight(.medium))
 
                 .foregroundColor(Color.PrimaryText)
@@ -454,7 +461,7 @@ struct SettingsView: View {
                 }
             }
 
-            Text("Made with ❤️ by \(makeAttributedString()) from 🇸🇬")
+            Text("由 \(makeAttributedString()) 用心打造 · 来自 🇸🇬")
               .font(.system(.footnote, design: .rounded).weight(.medium))
 
               .foregroundColor(Color.SubtitleText)
@@ -602,11 +609,11 @@ struct TipJarAlert: View {
 
   var bottomCaption: String {
     if unlockManager.failedTransaction {
-      return "Tip failed to go through, please try again!"
+      return "赞赏未能完成，请稍后重试。"
     } else if unlockManager.purchaseCount > 0 {
-      return "Thanks a million, \(Image(systemName: "heart.fill")) Rafael"
+      return "Rafael 衷心感谢你的支持 \(Image(systemName: "heart.fill"))"
     } else {
-      return "Have a great day ahead!"
+      return "祝你今天愉快！"
     }
   }
 
@@ -644,7 +651,7 @@ struct TipJarAlert: View {
         switch unlockManager.requestState {
         case .loading:
           ProgressView {
-            Text("Loading")
+            Text("正在加载…")
               .font(.system(.body, design: .rounded).weight(.medium))
               //                            .font(.system(size: 18, weight: .medium, design: .rounded))
               .foregroundColor(Color.SubtitleText)
@@ -652,7 +659,7 @@ struct TipJarAlert: View {
               .frame(height: 200)
           }
         case .failed:
-          Text("Unable to load tip options, please try again later 🥲")
+          Text("暂时无法加载赞赏选项，请稍后重试 🥲")
             .font(.system(.body, design: .rounded).weight(.medium))
 
             //                        .font(.system(size: 18, weight: .medium, design: .rounded))
@@ -667,7 +674,7 @@ struct TipJarAlert: View {
                 .font(.system(.callout, design: .rounded))
 
               //                                .font(.system(size: 16))
-              Text("Tip Jar")
+              Text("赞赏开发者")
                 .font(.system(.title2, design: .rounded).weight(.medium))
 
               //                                .font(.system(size: 22, weight: .medium, design: .rounded))
@@ -697,7 +704,7 @@ struct TipJarAlert: View {
             }
 
             Text(
-              "Hey! Dime was built by a solo student developer, and is intended to be completely free-of-charge, with no paywalls or ads. If you enjoy using Dime and want to support development, please consider a small tip."
+              "每日预算由一名学生开发者独立制作，永久免费，也没有付费墙或广告。如果你喜欢使用每日预算，也想支持后续开发，可以考虑小额赞赏。"
             )
             .font(.system(.callout, design: .rounded).weight(.medium))
 
@@ -810,11 +817,11 @@ struct ProductView: View {
 
   func getText(_ string: String) -> String {
     if string == "com.example.personalbudget.smalltip" {
-      return String(localized: "☕ Coffee-Sized Tip")
+      return "☕ 请开发者喝杯咖啡"
     } else if string == "com.example.personalbudget.mediumtip" {
-      return String(localized: "🌮 Taco-Sized Tip")
+      return "🌮 请开发者吃个塔可"
     } else if string == "com.example.personalbudget.largetip" {
-      return String(localized: "🍕 Pizza-Sized Tip")
+      return "🍕 请开发者吃份披萨"
     } else {
       return ""
     }

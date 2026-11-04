@@ -19,7 +19,7 @@ struct SettingsUpcomingView: View {
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("Upcoming Logs")
+      Text("未来账单")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .foregroundColor(Color.PrimaryText)
         .frame(maxWidth: .infinity)
@@ -34,7 +34,7 @@ struct SettingsUpcomingView: View {
 
       VStack(spacing: 0) {
         HStack {
-          Text("Display on Log Page")
+          Text("在账单页显示")
             .font(.system(.body, design: .rounded))
             .foregroundColor(Color.PrimaryText)
 
@@ -69,7 +69,7 @@ struct SettingsUpcomingView: View {
         .padding(.vertical, 9)
 
         HStack {
-          Text("Limit to 14-Day Outlook")
+          Text("仅显示未来 14 天")
             .font(.system(.body, design: .rounded))
             .foregroundColor(Color.PrimaryText)
 
@@ -101,7 +101,7 @@ struct SettingsUpcomingView: View {
       .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
 
       Text(
-        "Don't worry, even if you do hide them there, you will aways be able to find all upcoming transactions right here."
+        "即使在账单页隐藏未来账单，你也可以在这里查看所有待发生的账单。"
       )
       .font(.system(.caption, design: .rounded).weight(.medium))
       .multilineTextAlignment(.leading)

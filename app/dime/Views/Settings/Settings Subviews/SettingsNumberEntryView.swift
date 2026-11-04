@@ -29,13 +29,13 @@ struct SettingsNumberEntryView: View {
     price == 0.0
   }
 
-  let options = ["Type 1", "Type 2"]
+  let options = ["自动补小数点", "整数金额"]
 
   @Namespace var animation
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("Number Entry Method")
+      Text("数字输入方式")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .foregroundColor(Color.PrimaryText)
@@ -88,23 +88,23 @@ struct SettingsNumberEntryView: View {
 
       VStack(spacing: 10) {
         if numberEntryType == 1 {
-          Text("\"Pre-dotted\"")
+          Text("自动补小数点")
             .font(.system(.title2, design: .rounded).weight(.semibold))
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundColor(Color.PrimaryText)
 
-          Text("If you're too lazy to add a decimal point, I gotchu covered.")
+          Text("输入金额时自动补上小数点，无需手动输入。")
             .font(.system(.subheadline, design: .rounded).weight(.medium))
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .multilineTextAlignment(.center)
             .foregroundColor(Color.SubtitleText)
         } else {
-          Text("\"Cent-less\"")
+          Text("整数金额")
             .font(.system(.title2, design: .rounded).weight(.semibold))
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundColor(Color.PrimaryText)
 
-          Text("If your transactions usually amount to whole numbers - this one is for you.")
+          Text("如果你记录的账单金额通常是整数，这种方式更合适。")
             .font(.system(.subheadline, design: .rounded).weight(.medium))
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .multilineTextAlignment(.center)

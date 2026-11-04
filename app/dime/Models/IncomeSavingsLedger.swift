@@ -10,7 +10,7 @@ final class IncomeSavingsLedger: ObservableObject {
     @Published private(set) var lastIncomeDay: String?
     @Published private(set) var pendingDaysCount = 0
     @Published private(set) var error: String?
-    let fixedFundingTargetCents: = 0
+    @Published private(set) var fixedFundingTargetCents: Int64 = IncomeSavingsLedger.defaultFixedFundingTargetCents
     @Published private(set) var fixedFundedCents: Int64 = 0
     @Published private(set) var fixedFundedTodayCents: Int64 = 0
     @Published private(set) var fixedTodayPending = true
@@ -28,7 +28,11 @@ final class IncomeSavingsLedger: ObservableObject {
         var version: Int
         var entries: [Entry]
         var backfillCursorDay: String?
+        var fixedTargetHistory: [String: Int64]? = nil
+        var fixedDayTargets: [String: Int64]? = nil
     }
+
+    private static let defaultFixedFundingTargetCents: = 0
 
     private let fileURL: URL?
     private let defaults: UserDefaults
@@ -53,6 +57,7 @@ final class IncomeSavingsLedger: ObservableObject {
             publishError()
             return
         }
+        fixedFundingTargetCents = Self.target(for: Self.monthKey(now), history: cache.fixedTargetHistory)
         guard let range = validRange(now: now) else {
             totalSavedCents = 0
             lastIncomeDay = nil
@@ -67,7 +72,7 @@ final class IncomeSavingsLedger: ObservableObject {
             totalSavedCents = try Self.total(dailyIncome)
             lastIncomeDay = entries.map(\.dataDate).max()
             let storedKeys = Set(entries.map(\.key))
-            updateFixedFunding(dailyIncome: dailyIncome, today: range.today, storedKeys: storedKeys)
+            updateFixedFunding(dailyIncome: dailyIncome, today: range.today, storedKeys: storedKeys, cache: cache)
             pendingDaysCount = Self.days(from: range.start, through: range.today).reduce(into: 0) { count, day in
                 if !HubIncomeApp.allCases.allSatisfy({ storedKeys.contains("\($0.rawValue)|\(day)") }) {
                     count += 1
@@ -111,6 +116,11 @@ final class IncomeSavingsLedger: ObservableObject {
         do {
             let entry = Entry(app: report.app.rawValue, dataDate: dataDate, amountCents: try Self.amountCents(value))
             var next = current
+            if next.fixedDayTargets?[dataDate] == nil {
+                var dayTargets = next.fixedDayTargets ?? [:]
+                dayTargets[dataDate] = Self.target(for: String(dataDate.prefix(7)), history: current.fixedTargetHistory)
+                next.fixedDayTargets = dayTargets
+            }
             if let index = next.entries.firstIndex(where: { $0.key == entry.key }) {
                 next.entries[index] = entry
             } else {
@@ -130,6 +140,31 @@ final class IncomeSavingsLedger: ObservableObject {
             publishError()
             return false
         }
+    }
+
+    /// Changes the target from the current Beijing month onward. Existing source
+    /// days keep the target they were first reserved against.
+    func setFixedFundingTarget(cents: Int64, now: Date = Date()) throws {
+        guard cents > 0 else { throw LedgerError.invalidTarget }
+        guard storageError == nil, let current = cache, fileURL != nil else {
+            throw LedgerError.storageUnavailable
+        }
+
+        var next = current
+        var dayTargets = next.fixedDayTargets ?? [:]
+        for day in Set(current.entries.map(\.dataDate)) where dayTargets[day] == nil {
+            dayTargets[day] = Self.target(for: String(day.prefix(7)), history: current.fixedTargetHistory)
+        }
+        next.fixedDayTargets = dayTargets
+
+        var history = next.fixedTargetHistory ?? [:]
+        history[Self.monthKey(now)] = cents
+        next.fixedTargetHistory = history
+
+        try persist(next)
+        cache = next
+        transientError = nil
+        refresh(now: now)
     }
 
     /// Returns up to eight source days: the three most recent days plus a rotating
@@ -247,12 +282,20 @@ final class IncomeSavingsLedger: ObservableObject {
     }
 
     private static func isValidCache(_ cache: Cache) -> Bool {
+        let targetHistory = cache.fixedTargetHistory ?? [:]
+        let dayTargets = cache.fixedDayTargets ?? [:]
+        guard targetHistory.allSatisfy({ isValidMonth($0.key) && $0.value > 0 }),
+              dayTargets.allSatisfy({ isValidDay($0.key) && $0.value > 0 }) else { return false }
         guard cache.version == 1,
               cache.entries.allSatisfy({
                   HubIncomeApp(rawValue: $0.app) != nil && isValidDay($0.dataDate)
               }),
               Set(cache.entries.map(\.key)).count == cache.entries.count else { return false }
         return cache.backfillCursorDay.map(isValidDay) ?? true
+    }
+
+    private static func isValidMonth(_ value: String) -> Bool {
+        value.count == 7 && isValidDay("\(value)-01")
     }
 
     private static func amountCents(_ value: Decimal) throws -> Int64 {
@@ -302,7 +345,12 @@ final class IncomeSavingsLedger: ObservableObject {
         return max(0, total)
     }
 
-    private func updateFixedFunding(dailyIncome: [String: Int64], today: String, storedKeys: Set<String>) {
+    private func updateFixedFunding(
+        dailyIncome: [String: Int64],
+        today: String,
+        storedKeys: Set<String>,
+        cache: Cache
+    ) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         let todayDate = Self.date(for: today)!
@@ -316,8 +364,10 @@ final class IncomeSavingsLedger: ObservableObject {
             // Spread the remaining cents across the first days; a fully funded
             // month totals exactly the target instead of drifting on rounding.
             let dayNumber = Int64(day.suffix(2))!
-            let dailyTarget = fixedFundingTargetCents / daysInMonth + (dayNumber <= fixedFundingTargetCents % daysInMonth ? 1 : 0)
-            let contribution = min(afterSavings, dailyTarget, fixedFundingTargetCents - funded)
+            let target = cache.fixedDayTargets?[day]
+                ?? Self.target(for: String(day.prefix(7)), history: cache.fixedTargetHistory)
+            let dailyTarget = target / daysInMonth + (dayNumber <= target % daysInMonth ? 1 : 0)
+            let contribution = min(afterSavings, dailyTarget, max(0, target - funded))
             funded += contribution
             if day == today { fundedToday = contribution }
         }
@@ -342,6 +392,19 @@ final class IncomeSavingsLedger: ObservableObject {
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    private static func monthKey(_ date: Date) -> String {
+        String(dayKey(date).prefix(7))
+    }
+
+    private static func target(for month: String, history: [String: Int64]?) -> Int64 {
+        guard let history,
+              let effectiveMonth = history.keys.filter({ $0 <= month }).max(),
+              let target = history[effectiveMonth] else {
+            return defaultFixedFundingTargetCents
+        }
+        return target
     }
 
     private static func date(for day: String) -> Date? {
@@ -393,6 +456,7 @@ final class IncomeSavingsLedger: ObservableObject {
         case invalidCache
         case storageUnavailable
         case invalidAmount
+        case invalidTarget
         case arithmeticOverflow
     }
 }

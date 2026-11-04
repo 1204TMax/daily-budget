@@ -13,13 +13,13 @@ struct SettingsAppearanceView: View {
   var colourScheme: Int = 0
   @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
 
-  let options = ["System", "Light", "Dark"]
+  let options = ["跟随系统", "浅色", "深色"]
 
   @Namespace var animation
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("Appearance")
+      Text("外观")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .foregroundColor(Color.PrimaryText)
         .frame(maxWidth: .infinity)
@@ -70,7 +70,7 @@ struct SettingsAppearanceView: View {
       .padding(.horizontal, 15)
       .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
 
-      Text("Close and reload app for change to take effect.")
+      Text("关闭并重新打开应用后，更改才会生效。")
         .font(.system(.caption, design: .rounded).weight(.medium))
         .foregroundColor(Color.SubtitleText)
         .padding(.horizontal, 15)

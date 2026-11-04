@@ -181,6 +181,74 @@ private func runIncomeSavingsTests() throws {
     fixed.refresh(now: novemberSecond)
     precondition(fixed.fixedFundedCents == 15_000, "previous funding month's source history was retained")
 
+    let editableFixedURL = root.appendingPathComponent("EditableFixedFunding.json")
+    let editableFixed = IncomeSavingsLedger(fileURL: editableFixedURL, userDefaults: defaults, now: novemberFirst)
+    precondition(editableFixed.record(report: income(.cowork, "2026-11-01", "200.00"), now: novemberFirst))
+    precondition(editableFixed.fixedFundedCents == 10_000)
+    try editableFixed.setFixedFundingTarget(cents: 685_000, now: novemberFirst)
+    precondition(editableFixed.fixedFundingTargetCents == 685_000)
+    precondition(editableFixed.fixedFundedCents == 10_000 && editableFixed.fixedFundedTodayCents == 10_000,
+        "changing the target must preserve an already reserved source day")
+    precondition(editableFixed.totalSavedCents == 10_000, "changing the fixed target does not change the 50% savings balance")
+    precondition(editableFixed.record(report: income(.duo, "2026-11-01", "100.00"), now: novemberFirst))
+    precondition(editableFixed.fixedFundedCents == 10_167,
+        "a second app report on the same source day keeps that day's original 4250 target")
+    precondition(editableFixed.totalSavedCents == 15_000, "same-day app income still feeds the 50% savings calculation")
+
+    precondition(editableFixed.record(report: income(.cowork, "2026-11-02", "500.00"), now: novemberSecond))
+    precondition(editableFixed.fixedFundedCents == 30_167, "the next source day uses the updated monthly target")
+    precondition(editableFixed.totalSavedCents == 40_000, "fixed funding remains separate from 50% savings")
+    precondition(editableFixed.record(report: income(.cowork, "2026-11-02", "500.00"), now: novemberSecond))
+    precondition(editableFixed.fixedFundedCents == 30_167 && editableFixed.totalSavedCents == 40_000,
+        "repeated updates to one source day do not reserve twice")
+
+    let editableReopened = IncomeSavingsLedger(fileURL: editableFixedURL, userDefaults: defaults, now: novemberSecond)
+    precondition(editableReopened.fixedFundingTargetCents == 685_000 && editableReopened.fixedFundedCents == 30_167,
+        "the target history and existing reservations survive restart")
+    editableReopened.refresh(now: decemberFirst)
+    precondition(editableReopened.fixedFundingTargetCents == 685_000,
+        "the latest target carries forward to a new month")
+    precondition(editableReopened.record(report: income(.cowork, "2026-12-01", "1000.00"), now: decemberFirst))
+    precondition(editableReopened.fixedFundedCents == 19_355, "December uses its 6850 target spread over 31 days")
+
+    try editableReopened.setFixedFundingTarget(cents: 10_000, now: decemberFirst)
+    precondition(editableReopened.fixedFundedCents == 19_355,
+        "a lower target does not erase previously reserved money")
+    precondition(editableReopened.record(report: income(.cowork, "2026-12-02", "1000.00"), now: beijingDay("2026-12-02")))
+    precondition(editableReopened.fixedFundedCents == 19_355,
+        "new reservations stop when previous funding already exceeds the lower target")
+    precondition(editableReopened.record(report: income(.cowork, "2026-12-01", "200.00"), now: beijingDay("2026-12-02")))
+    precondition(editableReopened.fixedFundedCents == 10_000,
+        "a corrected source day recalculates against its frozen 6850 target")
+    precondition(editableReopened.record(report: income(.cowork, "2026-12-01", "200.00"), now: beijingDay("2026-12-02")))
+    precondition(editableReopened.fixedFundedCents == 10_000, "corrected reports still upsert once")
+    let editableReopenedAgain = IncomeSavingsLedger(fileURL: editableFixedURL, userDefaults: defaults, now: beijingDay("2026-12-02"))
+    precondition(editableReopenedAgain.fixedFundingTargetCents == 10_000 && editableReopenedAgain.fixedFundedCents == 10_000,
+        "the edited lower target also survives restart")
+    editableReopenedAgain.refresh(now: beijingDay("2027-01-01"))
+    precondition(editableReopenedAgain.fixedFundingTargetCents == 10_000,
+        "a target change continues into every later month")
+
+    let legacyFixedURL = root.appendingPathComponent("LegacyFixedFunding.json")
+    let legacyBytes = Data(#"{"version":1,"entries":[{"app":"cowork","dataDate":"2026-11-01","amountCents":20000}],"backfillCursorDay":null}"#.utf8)
+    try legacyBytes.write(to: legacyFixedURL)
+    let legacyFixed = IncomeSavingsLedger(fileURL: legacyFixedURL, userDefaults: defaults, now: novemberFirst)
+    precondition(legacyFixed.fixedFundingTargetCents == 425_000 && legacyFixed.fixedFundedCents == 10_000,
+        "caches without target history retain the original 4250 target and source entries")
+    try legacyFixed.setFixedFundingTarget(cents: 685_000, now: novemberFirst)
+    precondition(legacyFixed.fixedFundedCents == 10_000,
+        "changing a migrated cache preserves its prior reserved days")
+
+    let lateFixedURL = root.appendingPathComponent("LateFixedFunding.json")
+    let lateFixed = IncomeSavingsLedger(fileURL: lateFixedURL, userDefaults: defaults, now: novemberFirst)
+    try lateFixed.setFixedFundingTarget(cents: 685_000, now: novemberFirst)
+    try lateFixed.setFixedFundingTarget(cents: 10_000, now: decemberFirst)
+    precondition(lateFixed.fixedFundingTargetCents == 10_000)
+    precondition(lateFixed.record(report: income(.cowork, "2026-11-02", "1000.00"), now: beijingDay("2026-12-02")))
+    lateFixed.refresh(now: beijingDay("2026-11-02"))
+    precondition(lateFixed.fixedFundedCents == 20_000,
+        "a first November source day backfilled in December uses November's 6850 goal")
+
     let fullFixed = IncomeSavingsLedger(fileURL: root.appendingPathComponent("FullFixed.json"), userDefaults: defaults, now: novemberFirst)
     for day in 1...30 {
         let key = String(format: "2026-11-%02d", day)

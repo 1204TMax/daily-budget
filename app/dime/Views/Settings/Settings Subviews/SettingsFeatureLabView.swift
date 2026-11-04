@@ -33,7 +33,7 @@ struct SettingsGoofyView: View {
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("Feature Lab")
+      Text("功能实验室")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         //                .font(.system(size: 20, weight: .semibold, design: .rounded))
@@ -50,15 +50,15 @@ struct SettingsGoofyView: View {
 
       ScrollView {
         VStack(spacing: 0) {
-          ToggleRow(text: "Celebrate Expenses", bool: $confetti, id: 1)
+          ToggleRow(text: "支出时显示彩纸", bool: $confetti, id: 1)
 
-          ToggleRow(text: "Show Line Graph", bool: $lineGraph, id: 2)
+          ToggleRow(text: "显示折线图", bool: $lineGraph, id: 2)
 
-          ToggleRow(text: "Budget Rows", bool: $budgetRows, id: 3)
+          ToggleRow(text: "预算列表样式", bool: $budgetRows, id: 3)
         }
         .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
 
-        Text("Experimental features - proceed with caution.")
+        Text("实验功能，使用时请谨慎。")
           .font(.system(.caption, design: .rounded).weight(.medium))
           .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
           //                    .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -67,11 +67,11 @@ struct SettingsGoofyView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.bottom, 30)
 
-        ToggleRow(text: "Replace Time Label", bool: $swapTimeLabel, id: 4)
+        ToggleRow(text: "用分类替换时间", bool: $swapTimeLabel, id: 4)
           .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
 
         Text(
-          "Swaps the time label of each transaction with its category name. However, if you do not manually input a note for each transaction - in which case the note is the category name by default - duplicate text will appear."
+          "将每笔账单的时间替换为所属分类。若未填写备注，备注会默认使用分类名称，因此两处内容可能重复。"
         )
         .font(.system(.caption, design: .rounded).weight(.medium))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -81,11 +81,11 @@ struct SettingsGoofyView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, 30)
 
-        ToggleRow(text: "Show Note Suggestions", bool: $showRecommendations, id: 5)
+        ToggleRow(text: "显示备注建议", bool: $showRecommendations, id: 5)
           .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
 
         Text(
-          "Displays transaction suggestions whilst you type in the 'Note' field of the new transaction page."
+          "在新增账单页的备注栏输入时，显示账单建议。"
         )
         .font(.system(.caption, design: .rounded).weight(.medium))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

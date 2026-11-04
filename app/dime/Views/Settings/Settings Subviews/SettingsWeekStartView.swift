@@ -15,7 +15,7 @@ struct SettingsWeekStartView: View {
   var firstDayOfMonth: Int = 1
   @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
 
-  let options = ["Sunday", "Monday"]
+  let options = ["星期日", "星期一"]
 
   @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
@@ -41,14 +41,14 @@ struct SettingsWeekStartView: View {
   }
 
   var scrollViewHeight: CGFloat {
-    return (("Start".heightOfRoundedString(size: fontSize, weight: .regular) + 18) * 6) - 1
+    return (("每月起始日".heightOfRoundedString(size: fontSize, weight: .regular) + 18) * 6) - 1
   }
 
   @Namespace var animation
 
   var body: some View {
     VStack(spacing: 10) {
-      Text("Time Frames")
+      Text("周期设置")
         .font(.system(.title3, design: .rounded).weight(.semibold))
         .foregroundColor(Color.PrimaryText)
         .frame(maxWidth: .infinity)
@@ -61,7 +61,7 @@ struct SettingsWeekStartView: View {
         }
         .padding(.bottom, 20)
 
-      Text("Start of Week")
+      Text("每周起始日")
         .font(.system(.body, design: .rounded).weight(.medium))
         .foregroundColor(Color.SubtitleText)
         .padding(.horizontal, 15)
@@ -108,7 +108,7 @@ struct SettingsWeekStartView: View {
       .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
       .padding(.bottom, 30)
 
-      Text("Start of Month")
+      Text("每月起始日")
         .font(.system(.body, design: .rounded).weight(.medium))
         .foregroundColor(Color.SubtitleText)
         .padding(.horizontal, 15)
@@ -120,7 +120,7 @@ struct SettingsWeekStartView: View {
             ForEach(1..<29) { day in
 
               HStack {
-                Text("\(getOrdinal(day)) of month")
+                Text("每月\(day)日")
                   .font(.system(.body, design: .rounded))
                   .foregroundColor(Color.PrimaryText)
 
@@ -165,7 +165,7 @@ struct SettingsWeekStartView: View {
       .frame(height: scrollViewHeight)
       .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
 
-      Text("Close and reload app for change to take effect.")
+      Text("关闭并重新打开应用后，更改才会生效。")
         .font(.system(.caption, design: .rounded).weight(.medium))
         .foregroundColor(Color.SubtitleText)
         .padding(.horizontal, 15)

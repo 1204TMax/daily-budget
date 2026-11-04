@@ -171,7 +171,7 @@ struct ImportDataView: View {
         InstructionHeadings(title: "选择日期列", subtitle: "请选择与账单日期对应的那一列。"),
         InstructionHeadings(title: "选择金额列", subtitle: "请选择与账单金额对应的那一列。"),
         InstructionHeadings(title: "设置日期格式", subtitle: "请按示例输入日期列使用的格式。"),
-        InstructionHeadings(title: "关联分类", subtitle: "请将文件中的分类关联到 Dime 中对应的分类。"),
+        InstructionHeadings(title: "关联分类", subtitle: "请将文件中的分类关联到每日预算中的对应分类。"),
         InstructionHeadings(title: "正在导入", subtitle: "正在保存账单，请稍候。")
     ]
 

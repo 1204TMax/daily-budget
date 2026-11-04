@@ -19,14 +19,14 @@ struct UpdateAlert: View {
     @State var opacity = 0.0
 
     let welcomeFeatures = [
-        WelcomeSheetFeatureRow(icon: "appclip", header: "Siri Shorcuts", subtitle: "3 new Siri shortcuts allow you to conveniently add new transactions or access insights."),
-        WelcomeSheetFeatureRow(icon: "arrow.down.doc.fill", header: "Data Import", subtitle: "Transfer pre-existing logs from other applications with a step-by-step guide."),
-        WelcomeSheetFeatureRow(icon: "sun.haze.fill", header: "Future Transactions", subtitle: "With date restrictions lifted, log and view upcoming expenses/incomes."),
-        WelcomeSheetFeatureRow(icon: "app.gift.fill", header: "App Icons", subtitle: "Choose from 3 new skeuomorphic icons beautifully crafted by the talented @rudra_dsigns."),
-        WelcomeSheetFeatureRow(icon: "circle.grid.2x2.fill", header: "Re-designed Screens", subtitle: "Budget and category creation screens have been completely reworked."),
-        WelcomeSheetFeatureRow(icon: "swatchpalette.fill", header: "Custom Category Colors", subtitle: "Using the stock iOS color picker, give your categories a long-awaited aesthetic refresh."),
-        WelcomeSheetFeatureRow(icon: "exclamationmark.octagon.fill", header: "New Toasts", subtitle: "Similarly, alert toasts across the app have been re-designed."),
-        WelcomeSheetFeatureRow(icon: "calendar", header: "Custom Time Frames", subtitle: "Change the start of a month's cycle to align with payday.")
+        WelcomeSheetFeatureRow(icon: "appclip", header: "Siri 快捷指令", subtitle: "新增 3 个 Siri 快捷指令，可快速添加账单或查看数据分析。"),
+        WelcomeSheetFeatureRow(icon: "arrow.down.doc.fill", header: "导入账单", subtitle: "按照步骤说明，将其他应用中的历史账单导入。"),
+        WelcomeSheetFeatureRow(icon: "sun.haze.fill", header: "未来账单", subtitle: "现在可以记录并查看未来日期的支出和收入。"),
+        WelcomeSheetFeatureRow(icon: "app.gift.fill", header: "应用图标", subtitle: "新增 3 款拟物风格图标，由 @rudra_dsigns 精心设计。"),
+        WelcomeSheetFeatureRow(icon: "circle.grid.2x2.fill", header: "页面重新设计", subtitle: "预算和分类创建页面已全面改版。"),
+        WelcomeSheetFeatureRow(icon: "swatchpalette.fill", header: "自定义分类颜色", subtitle: "使用 iOS 自带的颜色选择器，为分类换上新颜色。"),
+        WelcomeSheetFeatureRow(icon: "exclamationmark.octagon.fill", header: "提示样式更新", subtitle: "应用内的提示信息也都重新设计了。"),
+        WelcomeSheetFeatureRow(icon: "calendar", header: "自定义周期", subtitle: "调整月度周期的起始日，让账单周期与发薪日对齐。")
     ]
 
     var body: some View {
@@ -57,13 +57,13 @@ struct UpdateAlert: View {
                         Image(systemName: "star.fill")
                             .font(.system(.callout, design: .rounded))
 //                            .font(.system(size: 16))
-                        Text("What's New?")
+                        Text("本次更新")
                             .font(.system(.title2, design: .rounded).weight(.medium))
 //                            .font(.system(size: 22, weight: .medium, design: .rounded))
                     }
                     .foregroundColor(.PrimaryText)
 
-                    Text("Version \(UIApplication.appVersion ?? "") (\(UIApplication.buildNumber ?? "")) · 18 Sep 2023")
+                    Text("版本 \(UIApplication.appVersion ?? "") (\(UIApplication.buildNumber ?? "")) · 2023年9月18日")
                         .font(.system(.subheadline, design: .rounded).weight(.medium))
 //                        .font(.system(size: 15, weight: .medium, design: .rounded))
                         .foregroundColor(.SubtitleText)
@@ -122,7 +122,7 @@ struct UpdateAlert: View {
                 }
                 .frame(height: 300)
 
-                Text("Special thanks to \(makeAttributedString()) for contributing")
+                Text("特别感谢 \(makeAttributedString()) 的贡献")
                     .font(.system(.footnote, design: .rounded).weight(.medium))
                     .foregroundColor(Color.SubtitleText)
                     .frame(maxWidth: .infinity)

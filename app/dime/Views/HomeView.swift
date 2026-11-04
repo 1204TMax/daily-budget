@@ -68,7 +68,6 @@ struct HomeView: View {
             TabView(selection: $currentTab) {
                 DailyAllowanceView(
                     topEdge: topEdge, bottomEdge: bottomEdge,
-                    onAdd: { launchAdd.toggle() },
                     onShowLog: { currentTab = "Log" },
                     onShowInsights: { currentTab = "Insights" }
                 )
