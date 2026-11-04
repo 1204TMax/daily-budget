@@ -163,6 +163,32 @@ private func runIncomeSavingsTests() throws {
     precondition(floorLedger.record(report: income(.cowork, "2026-11-02", "2.00"), now: beijingDay("2026-11-02")))
     precondition(floorLedger.totalSavedCents == 0, "later income first offsets the earlier source loss without inventing savings")
 
+    let fixed = IncomeSavingsLedger(fileURL: root.appendingPathComponent("FixedFunding.json"), userDefaults: defaults, now: novemberFirst)
+    precondition(fixed.record(report: income(.cowork, "2026-11-01", "200.00"), now: novemberFirst))
+    precondition(fixed.record(report: income(.duo, "2026-11-01", "0.00"), now: novemberFirst))
+    precondition(fixed.totalSavedCents == 10_000 && fixed.fixedFundedTodayCents == 10_000)
+    precondition(fixed.fixedFundingTargetCents == 425_000 && fixed.fixedTargetMonthText == "12月")
+    precondition(!fixed.fixedTodayPending)
+    precondition(fixed.record(report: income(.cowork, "2026-11-02", "200.00"), now: novemberSecond))
+    precondition(fixed.fixedFundedCents == 20_000, "100 yesterday plus 100 today gives 4250 / 200 progress")
+    precondition(fixed.fixedFundedTodayCents == 10_000)
+    precondition(fixed.record(report: income(.cowork, "2026-11-02", "200.00"), now: novemberSecond))
+    precondition(fixed.fixedFundedCents == 20_000, "refreshing one source day never reserves twice")
+    precondition(fixed.record(report: income(.cowork, "2026-11-01", "100.00"), now: novemberSecond))
+    precondition(fixed.fixedFundedCents == 15_000, "income correction updates earlier reservation")
+    fixed.refresh(now: decemberFirst)
+    precondition(fixed.fixedFundedCents == 0 && fixed.fixedTargetMonthText == "1月", "new funding month targets the following month")
+    fixed.refresh(now: novemberSecond)
+    precondition(fixed.fixedFundedCents == 15_000, "previous funding month's source history was retained")
+
+    let fullFixed = IncomeSavingsLedger(fileURL: root.appendingPathComponent("FullFixed.json"), userDefaults: defaults, now: novemberFirst)
+    for day in 1...30 {
+        let key = String(format: "2026-11-%02d", day)
+        precondition(fullFixed.record(report: income(.cowork, key, "1000.00"), now: beijingDay(key)))
+    }
+    precondition(fullFixed.fixedFundedCents == 425_000, "daily rounding totals the exact monthly target")
+    precondition(fullFixed.totalSavedCents == 1_500_000, "fixed reservation does not consume the 50% savings account")
+
     let corruptURL = root.appendingPathComponent("Corrupt.json")
     let corruptBytes = Data("not a valid ledger".utf8)
     try corruptBytes.write(to: corruptURL)

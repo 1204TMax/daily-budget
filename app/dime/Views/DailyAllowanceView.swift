@@ -127,6 +127,7 @@ struct DailyAllowanceView: View {
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) {
             now = $0
             budgetStore.refresh(now: $0)
+            incomeSavings.refresh(now: $0)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             now = Date()
@@ -186,7 +187,11 @@ struct DailyAllowanceView: View {
     }
 
     private func savingsCards(_ result: DailySavingsResult) -> some View {
-        VStack(spacing: 12) {
+        let fixedTargetCents = incomeSavings.fixedFundingTargetCents
+        let fixedFundedCents = incomeSavings.fixedFundedCents
+        let fixedProgress = Double(fixedFundedCents) / Double(fixedTargetCents)
+
+        return VStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     Label("省下来的", systemImage: "leaf")
@@ -244,21 +249,33 @@ struct DailyAllowanceView: View {
                 .background(Color.SecondaryBackground, in: RoundedRectangle(cornerRadius: 20))
 
                 VStack(alignment: .leading, spacing: 9) {
-                    Label("固定支出", systemImage: "house")
-                        .font(.subheadline.weight(.medium))
-                    Text(Self.money(budgetStore.fixedRemainingCents))
+                    HStack {
+                        Label("固定支出", systemImage: "house")
+                            .font(.subheadline.weight(.medium))
+                        Spacer(minLength: 2)
+                        Text(incomeSavings.fixedTargetMonthText)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    Text("下个月的固定支出")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text(incomeSavings.error == nil ? "\(Self.yuanAmount(fixedTargetCents)) / \(Self.yuanAmount(fixedFundedCents))" : "暂不可用")
                         .font(.system(size: 23, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .accessibilityIdentifier("fixedBudgetRemainingAmount")
-                    Text("本月预算 ¥3,100")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Text("已记 \(Self.money(budgetStore.fixedSpentCents))")
+                        .minimumScaleFactor(0.6)
+                        .accessibilityIdentifier("fixedBudgetFundingAmounts")
+                    Text("目标 / 已存（元）")
                         .font(.caption2)
                         .foregroundColor(.secondary)
-                    Text("房租·水电·话费·社保")
+                    ProgressView(value: fixedProgress)
+                        .tint(.accentColor)
+                    Text(incomeSavings.fixedTodayPending
+                         ? "今日收益待更新"
+                         : "今日存入\(Self.money(incomeSavings.fixedFundedTodayCents))")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
@@ -324,6 +341,15 @@ struct DailyAllowanceView: View {
         formatter.currencyCode = "CNY"
         formatter.maximumFractionDigits = 2
         return formatter.string(from: NSDecimalNumber(string: String(cents)).dividing(by: 100)) ?? "金额不可用"
+    }
+
+    private static func yuanAmount(_ cents: Int64) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.maximumFractionDigits = 2
+        return formatter.string(from: NSDecimalNumber(value: cents).dividing(by: 100)) ?? "金额不可用"
     }
 }
 

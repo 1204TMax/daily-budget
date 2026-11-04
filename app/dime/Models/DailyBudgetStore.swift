@@ -8,11 +8,9 @@ final class DailyBudgetStore: ObservableObject {
     static let shared = DailyBudgetStore()
 
     @Published private(set) var result: DailySavingsResult?
-    @Published private(set) var fixedSpentCents: Int64 = 0
     @Published private(set) var error: String?
     @Published private(set) var startDay: String?
 
-    let fixedMonthlyBudgetCents: Int64 = 310_000
     private let defaults = UserDefaults.standard
     private var observers: [NSObjectProtocol] = []
     private var scheduledRefresh: DispatchWorkItem?
@@ -27,7 +25,6 @@ final class DailyBudgetStore: ObservableObject {
     var monthlyBudgetCents: Int64 {
         defaults.object(forKey: "dailyMonthlyBudgetCents") == nil ? 0 : Int64(defaults.integer(forKey: "dailyMonthlyBudgetCents"))
     }
-    var fixedRemainingCents: Int64 { max(0, fixedMonthlyBudgetCents - fixedSpentCents) }
 
     private init() {}
 
@@ -59,7 +56,7 @@ final class DailyBudgetStore: ObservableObject {
             }
             let ledger = try events(context: context)
             let exclusions = Set((defaults.string(forKey: "dailyExcludedCategories") ?? "ai,住房,水电煤,话费网费,社保,Rent,Utilities").split(separator: ",").map(String.init))
-            let computed = try DailySavingsCalculator.calculate(state: &state, monthlyBudgetCents: monthlyBudgetCents, events: ledger.daily, now: now, calendar: Self.calendar, excludedCategories: exclusions)
+            let computed = try DailySavingsCalculator.calculate(state: &state, monthlyBudgetCents: monthlyBudgetCents, events: ledger, now: now, calendar: Self.calendar, excludedCategories: exclusions)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let encoded = try encoder.encode(state)
@@ -70,16 +67,7 @@ final class DailyBudgetStore: ObservableObject {
             if defaults.string(forKey: "dailySavingsStartDay") != state.startDay {
                 defaults.set(state.startDay, forKey: "dailySavingsStartDay")
             }
-            let month = String(DailySavingsCalculator.dayKey(now, calendar: Self.calendar).prefix(7))
-            let fixedNames: Set<String> = ["住房", "房租", "水电", "水电煤", "水费", "电费", "话费", "话费网费", "网费", "社保", "rent", "utilities"]
-            var fixed: Int64 = 0
-            for event in ledger.all where event.kind == .expense && event.date <= now && DailySavingsCalculator.dayKey(event.date, calendar: Self.calendar).hasPrefix(month) && fixedNames.contains(event.category.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) {
-                let sum = fixed.addingReportingOverflow(event.amountCents)
-                guard !sum.overflow else { throw DailySavingsError.arithmeticOverflow }
-                fixed = sum.partialValue
-            }
             result = computed
-            fixedSpentCents = fixed
             startDay = state.startDay
             error = nil
         } catch {
@@ -103,7 +91,7 @@ final class DailyBudgetStore: ObservableObject {
         return directory.appendingPathComponent("DailySavingsState.json")
     }
 
-    private func events(context: NSManagedObjectContext) throws -> (daily: [DailyAllowanceEvent], all: [DailyAllowanceEvent]) {
+    private func events(context: NSManagedObjectContext) throws -> [DailyAllowanceEvent] {
         let transactions = try context.fetch(NSFetchRequest<Transaction>(entityName: "Transaction"))
         let sources = try context.fetch(NSFetchRequest<NSManagedObject>(entityName: "QianjiSourceRecord"))
         let metadataRequest = NSFetchRequest<NSManagedObject>(entityName: "QianjiImportMetadata")
@@ -119,13 +107,11 @@ final class DailyBudgetStore: ObservableObject {
             return DailyAllowanceEvent(date: date, category: transaction.category?.name ?? "未分类", amountCents: cents, kind: transaction.income ? .income : .expense)
         }
         var daily: [DailyAllowanceEvent] = []
-        var all: [DailyAllowanceEvent] = []
         for transaction in transactions where transaction.value(forKey: "qianjiSourceKey") == nil {
             if let primary, let category = transaction.category,
                let origin = QianjiCategoryCatalog.shared.record(for: category), origin.bookId != primary { continue }
             let value = try event(transaction)
             daily.append(value)
-            all.append(value)
         }
         for source in sources {
             guard source.value(forKey: "sourceNamespace") as? String == namespace,
@@ -140,9 +126,8 @@ final class DailyBudgetStore: ObservableObject {
                 guard amount > 0, let date = source.value(forKey: "occurredAt") as? Date else { continue }
                 value = DailyAllowanceEvent(date: date, category: source.value(forKey: "categoryName") as? String ?? "未分类", amountCents: amount, kind: .expense)
             }
-            all.append(value)
             if (source.value(forKey: "budgetExcluded") as? NSNumber)?.boolValue != true { daily.append(value) }
         }
-        return (daily, all)
+        return daily
     }
 }

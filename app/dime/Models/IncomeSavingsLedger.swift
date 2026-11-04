@@ -10,6 +10,11 @@ final class IncomeSavingsLedger: ObservableObject {
     @Published private(set) var lastIncomeDay: String?
     @Published private(set) var pendingDaysCount = 0
     @Published private(set) var error: String?
+    let fixedFundingTargetCents: = 0
+    @Published private(set) var fixedFundedCents: Int64 = 0
+    @Published private(set) var fixedFundedTodayCents: Int64 = 0
+    @Published private(set) var fixedTodayPending = true
+    @Published private(set) var fixedTargetMonthText = ""
 
     private struct Entry: Codable, Equatable {
         let app: String
@@ -58,9 +63,11 @@ final class IncomeSavingsLedger: ObservableObject {
 
         let entries = cache.entries.filter { $0.dataDate >= range.start && $0.dataDate <= range.today }
         do {
-            totalSavedCents = try Self.total(entries)
+            let dailyIncome = try Self.dailyIncome(entries)
+            totalSavedCents = try Self.total(dailyIncome)
             lastIncomeDay = entries.map(\.dataDate).max()
             let storedKeys = Set(entries.map(\.key))
+            updateFixedFunding(dailyIncome: dailyIncome, today: range.today, storedKeys: storedKeys)
             pendingDaysCount = Self.days(from: range.start, through: range.today).reduce(into: 0) { count, day in
                 if !HubIncomeApp.allCases.allSatisfy({ storedKeys.contains("\($0.rawValue)|\(day)") }) {
                     count += 1
@@ -269,8 +276,8 @@ final class IncomeSavingsLedger: ObservableObject {
         return cents.int64Value
     }
 
-    private static func total(_ entries: [Entry]) throws -> Int64 {
-        var total: Int64 = 0
+    private static func dailyIncome(_ entries: [Entry]) throws -> [String: Int64] {
+        var totals: [String: Int64] = [:]
         let grouped = Dictionary(grouping: entries, by: \.dataDate)
         for day in grouped.keys.sorted() {
             var dailyIncome: Int64 = 0
@@ -279,13 +286,46 @@ final class IncomeSavingsLedger: ObservableObject {
                 guard !next.overflow else { throw LedgerError.arithmeticOverflow }
                 dailyIncome = next.partialValue
             }
-            // Combine both apps for the source day first, then split once so odd
-            // cents from separate apps are not independently discarded.
-            let next = total.addingReportingOverflow(dailyIncome / 2)
+            totals[day] = dailyIncome
+        }
+        return totals
+    }
+
+    private static func total(_ dailyIncome: [String: Int64]) throws -> Int64 {
+        var total: Int64 = 0
+        for day in dailyIncome.keys.sorted() {
+            let amount = dailyIncome[day]!
+            let next = total.addingReportingOverflow(amount / 2)
             guard !next.overflow else { throw LedgerError.arithmeticOverflow }
             total = next.partialValue
         }
         return max(0, total)
+    }
+
+    private func updateFixedFunding(dailyIncome: [String: Int64], today: String, storedKeys: Set<String>) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let todayDate = Self.date(for: today)!
+        let daysInMonth = Int64(calendar.range(of: .day, in: .month, for: todayDate)!.count)
+        let month = String(today.prefix(7))
+        var funded: Int64 = 0
+        var fundedToday: Int64 = 0
+        for day in dailyIncome.keys.sorted() where day.hasPrefix(month) {
+            let income = max(0, dailyIncome[day]!)
+            let afterSavings = income - income / 2
+            // Spread the remaining cents across the first days; a fully funded
+            // month totals exactly the target instead of drifting on rounding.
+            let dayNumber = Int64(day.suffix(2))!
+            let dailyTarget = fixedFundingTargetCents / daysInMonth + (dayNumber <= fixedFundingTargetCents % daysInMonth ? 1 : 0)
+            let contribution = min(afterSavings, dailyTarget, fixedFundingTargetCents - funded)
+            funded += contribution
+            if day == today { fundedToday = contribution }
+        }
+        fixedFundedCents = funded
+        fixedFundedTodayCents = fundedToday
+        fixedTodayPending = !HubIncomeApp.allCases.allSatisfy { storedKeys.contains("\($0.rawValue)|\(today)") }
+        let nextMonth = calendar.date(byAdding: .month, value: 1, to: todayDate)!
+        fixedTargetMonthText = "\(calendar.component(.month, from: nextMonth))月"
     }
 
     private static func isValidDay(_ value: String) -> Bool {
