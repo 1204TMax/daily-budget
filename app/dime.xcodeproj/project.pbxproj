@@ -181,6 +181,10 @@
 		0DCD7337E3F95169DB93B859 /* BudgetHomeHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01E5B0D3E5077A1E3CF8D6E8 /* BudgetHomeHeader.swift */; };
 		8798E0B7076C0277EC49C4CF /* BudgetTodayCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 992138320D1ABD5ED2426099 /* BudgetTodayCard.swift */; };
 		8589D2B42D75B1A0D5DF00FF /* BudgetFundsCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C1C83E365F19B4FAE2DD484 /* BudgetFundsCards.swift */; };
+		C26D9F5C0A8D00B32563091A /* BudgetIncomeRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3F205F1201D3B52DA58C27 /* BudgetIncomeRow.swift */; };
+		545C609410A0F55B796B91AF /* BudgetHomeShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E33AC6B083A963168DE36FE /* BudgetHomeShortcuts.swift */; };
+		C3D625023E523DBFD5290700 /* IncomeBreakdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5FA5147E309A8318E528757 /* IncomeBreakdownView.swift */; };
+		58FF3CDA5A74E0DA91BF1BB1 /* IncomeDailyBudgetCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05065078E3A389ABB0435C98 /* IncomeDailyBudgetCalculator.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -381,6 +385,10 @@
 		01E5B0D3E5077A1E3CF8D6E8 /* BudgetHomeHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "dime/Views/BudgetHomeHeader.swift"; sourceTree = SOURCE_ROOT; };
 		992138320D1ABD5ED2426099 /* BudgetTodayCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "dime/Views/BudgetTodayCard.swift"; sourceTree = SOURCE_ROOT; };
 		6C1C83E365F19B4FAE2DD484 /* BudgetFundsCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "dime/Views/BudgetFundsCards.swift"; sourceTree = SOURCE_ROOT; };
+		FD3F205F1201D3B52DA58C27 /* BudgetIncomeRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "dime/Views/BudgetIncomeRow.swift"; sourceTree = SOURCE_ROOT; };
+		4E33AC6B083A963168DE36FE /* BudgetHomeShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "dime/Views/BudgetHomeShortcuts.swift"; sourceTree = SOURCE_ROOT; };
+		D5FA5147E309A8318E528757 /* IncomeBreakdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "dime/Views/IncomeBreakdownView.swift"; sourceTree = SOURCE_ROOT; };
+		05065078E3A389ABB0435C98 /* IncomeDailyBudgetCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "dime/Models/IncomeDailyBudgetCalculator.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -740,6 +748,10 @@
 				565E86FE94F9214C75947E7B /* DailyAllowanceWidget.swift */,
 				0810DB03B20B6FDD778A41A7 /* DailyAllowanceCalculator.swift */,
 				DBC48FAE7D1F47B7C2E7745B /* DailyAllowanceView.swift */,
+				05065078E3A389ABB0435C98 /* IncomeDailyBudgetCalculator.swift */,
+				D5FA5147E309A8318E528757 /* IncomeBreakdownView.swift */,
+				4E33AC6B083A963168DE36FE /* BudgetHomeShortcuts.swift */,
+				FD3F205F1201D3B52DA58C27 /* BudgetIncomeRow.swift */,
 				FE8961B74DFEE5D06D34BC10 /* HubIncomeClient.swift */,
 				37CA0A627EE25D2D9D60F41E /* HubConnectionView.swift */,
 			);
@@ -998,6 +1010,10 @@
 				C27289A40DCDBFA257595BA3 /* HubConnectionView.swift in Sources */,
 				D72A433A5507A8696702E7A3 /* HubIncomeClient.swift in Sources */,
 				E67F3BD4B3BB8BB96F787F26 /* DailyAllowanceView.swift in Sources */,
+				58FF3CDA5A74E0DA91BF1BB1 /* IncomeDailyBudgetCalculator.swift in Sources */,
+				C3D625023E523DBFD5290700 /* IncomeBreakdownView.swift in Sources */,
+				545C609410A0F55B796B91AF /* BudgetHomeShortcuts.swift in Sources */,
+				C26D9F5C0A8D00B32563091A /* BudgetIncomeRow.swift in Sources */,
 				01B4514EA7845D86D75D9F20 /* DailyAllowanceCalculator.swift in Sources */,
 				536A2A152A59C47400D81E02 /* Wiggle.swift in Sources */,
 				AEADEF742AE94DC3006EB614 /* ToolbarButton.swift in Sources */,
@@ -1186,7 +1202,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = BudgetIntent/BudgetIntent.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = BudgetIntent/Info.plist;
@@ -1198,7 +1214,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalbudget.BudgetIntent;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1218,7 +1234,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = BudgetIntent/BudgetIntent.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = BudgetIntent/Info.plist;
@@ -1230,7 +1246,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalbudget.BudgetIntent;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1249,7 +1265,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = BudgetIntentUI/BudgetIntentUI.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = BudgetIntentUI/Info.plist;
@@ -1261,7 +1277,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalbudget.BudgetIntentUI;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1276,7 +1292,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = BudgetIntentUI/BudgetIntentUI.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = BudgetIntentUI/Info.plist;
@@ -1288,7 +1304,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalbudget.BudgetIntentUI;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1424,7 +1440,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = dime/dime.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_ASSET_PATHS = "\"dime/Preview Content\"";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
@@ -1442,7 +1458,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalbudget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -1465,7 +1481,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = dime/dime.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_ASSET_PATHS = "\"dime/Preview Content\"";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
@@ -1483,7 +1499,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalbudget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -1505,7 +1521,7 @@
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CODE_SIGN_ENTITLEMENTS = ExpenditureWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ExpenditureWidget/Info.plist;
@@ -1517,7 +1533,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalbudget.ExpenditureWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1536,7 +1552,7 @@
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CODE_SIGN_ENTITLEMENTS = ExpenditureWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ExpenditureWidget/Info.plist;
@@ -1548,7 +1564,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.personalbudget.ExpenditureWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

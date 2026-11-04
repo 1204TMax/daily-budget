@@ -1,54 +1,108 @@
 import SwiftUI
 
 struct BudgetTodayCard: View {
-    let remainingCents: Int64
+    let remainingCents: Int64?
     let spentCents: Int64
     let onShowCalculation: () -> Void
 
-    private var remainingTitle: String {
-        remainingCents < 0 ? "今天已超支" : "今天还能花"
+    private var isOverdrawn: Bool {
+        guard let remainingCents else { return false }
+        return remainingCents < 0
+    }
+
+    private var remainingText: String {
+        guard let remainingCents else { return "待更新" }
+        return BudgetHomeStyle.amount(remainingCents)
     }
 
     var body: some View {
-        VStack(spacing: 14) {
-            HStack {
-                Text(remainingTitle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("今天已花")
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 25, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [BudgetHomeStyle.livingTop, BudgetHomeStyle.livingBottom],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+
+                Circle()
+                    .fill(BudgetHomeStyle.livingGlow.opacity(0.58))
+                    .frame(width: geometry.size.width * 0.62)
+                    .blur(radius: 32)
+                    .offset(x: geometry.size.width * 0.40, y: geometry.size.height * 0.22)
+
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Image("HomeLivingScene")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(
+                            width: geometry.size.width * 0.49,
+                            height: geometry.size.height * 0.91
+                        )
+                        .scaleEffect(1.45)
+                        .padding(.trailing, 7)
+                        .accessibilityHidden(true)
+                }
+
+                VStack(alignment: .leading, spacing: 15) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "house.fill")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(BudgetHomeStyle.livingAccent)
+                            .accessibilityHidden(true)
+                        Text("生活")
+                            .font(.system(size: 25, weight: .bold, design: .rounded))
+                            .foregroundStyle(BudgetHomeStyle.ink)
+                    }
+
+                    HStack(alignment: .center, spacing: 10) {
+                        amountColumn(title: "已花", amount: BudgetHomeStyle.amount(spentCents))
+
+                        Rectangle()
+                            .fill(BudgetHomeStyle.divider.opacity(0.8))
+                            .frame(width: 1, height: 40)
+
+                        amountColumn(
+                            title: isOverdrawn ? "已超支" : "剩余",
+                            amount: remainingText,
+                            amountColor: isOverdrawn ? BudgetHomeStyle.overdrawn : BudgetHomeStyle.ink
+                        )
+                    }
+                }
+                .padding(.leading, 18)
+                .padding(.vertical, 16)
+                .frame(width: geometry.size.width * 0.52, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+
+                RoundedRectangle(cornerRadius: 25, style: .continuous)
+                    .strokeBorder(.white.opacity(0.88), lineWidth: 1.5)
             }
-            .font(.system(size: 17, weight: .medium))
-
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(BudgetHomeStyle.amount(remainingCents.magnitude))
-                    .font(.system(size: 42, weight: .semibold, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("todayRemainingAmount")
-
-                Text("/")
-                    .font(.system(size: 22, weight: .regular, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.58))
-                    .padding(.horizontal, 8)
-
-                Text(BudgetHomeStyle.amount(spentCents))
-                    .font(.system(size: 20, weight: .medium, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .foregroundStyle(.white.opacity(0.82))
-            }
-            .monospacedDigit()
+            .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+            .shadow(color: BudgetHomeStyle.softShadow, radius: 12, x: 0, y: 6)
+            .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+            .onTapGesture(perform: onShowCalculation)
         }
-        .foregroundStyle(.white)
-        .padding(20)
+        .frame(height: 184)
+    }
+
+    private func amountColumn(title: String, amount: String, amountColor: Color = BudgetHomeStyle.ink) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(BudgetHomeStyle.mutedInk)
+                .lineLimit(1)
+
+            Text(amount)
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(amountColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.62)
+                .accessibilityIdentifier(title == "已花" ? "todaySpentAmount" : "todayRemainingAmount")
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            remainingCents < 0 ? BudgetHomeStyle.overdrawn : BudgetHomeStyle.navy,
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .onTapGesture(perform: onShowCalculation)
     }
 }

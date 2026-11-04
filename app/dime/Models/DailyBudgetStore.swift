@@ -7,12 +7,23 @@ import UIKit
 final class DailyBudgetStore: ObservableObject {
     static let shared = DailyBudgetStore()
 
+    /// Legacy monthly allowance history. The home UI uses `incomeResult` after the switch.
     @Published private(set) var result: DailySavingsResult?
+    @Published private(set) var incomeResult: IncomeDailyBudgetResult?
     @Published private(set) var error: String?
     @Published private(set) var startDay: String?
+    @Published private(set) var todaySpentCents: Int64 = 0
+    @Published private(set) var totalDepositCents: Int64?
+    @Published private(set) var totalSavedCents: Int64?
+    @Published private(set) var fixedFundedCents: Int64?
+    @Published private(set) var fixedTargetCents: Int64?
+    @Published private(set) var showPendingTotals = true
+    @Published private(set) var fixedHasPendingDays = true
 
     private let defaults = UserDefaults.standard
+    private let switchBudgetDayKey = "incomeDailyBudgetSwitchDay"
     private var observers: [NSObjectProtocol] = []
+    private var ledgerSubscription: AnyCancellable?
     private var scheduledRefresh: DispatchWorkItem?
     private var refreshInProgress = false
     private var context: NSManagedObjectContext?
@@ -22,20 +33,36 @@ final class DailyBudgetStore: ObservableObject {
         value.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         return value
     }
+
     var monthlyBudgetCents: Int64 {
-        defaults.object(forKey: "dailyMonthlyBudgetCents") == nil ? 0 : Int64(defaults.integer(forKey: "dailyMonthlyBudgetCents"))
+        defaults.object(forKey: "dailyMonthlyBudgetCents") == nil
+            ? 0
+            : Int64(defaults.integer(forKey: "dailyMonthlyBudgetCents"))
     }
+
+    var todayStartingCents: Int64? { incomeResult?.today.livingBudgetCents }
+    var todayRemainingCents: Int64? { incomeResult?.today.todayRemainingCents }
+    var todayDepositCents: Int64? { incomeResult?.today.depositCents }
+    var todayReserveCents: Int64? { incomeResult?.today.activeReserveCents }
 
     private init() {}
 
     func start(context: NSManagedObjectContext) {
         if self.context == nil {
             self.context = context
-            for name in [NSManagedObjectContext.didSaveObjectsNotification, UIApplication.willEnterForegroundNotification, UIApplication.significantTimeChangeNotification, UserDefaults.didChangeNotification] {
+            for name in [
+                NSManagedObjectContext.didSaveObjectsNotification,
+                UIApplication.willEnterForegroundNotification,
+                UIApplication.significantTimeChangeNotification,
+                UserDefaults.didChangeNotification
+            ] {
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     Task { @MainActor in self?.scheduleRefresh() }
                 })
             }
+            ledgerSubscription = IncomeSavingsLedger.shared.objectWillChange
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.scheduleRefresh() }
         }
         refresh(now: Date())
     }
@@ -44,35 +71,121 @@ final class DailyBudgetStore: ObservableObject {
         guard !refreshInProgress, let context else { return }
         refreshInProgress = true
         defer { refreshInProgress = false }
+
         do {
+            let today = DailySavingsCalculator.dayKey(now, calendar: Self.calendar)
+            let switchDay = try persistedSwitchDay(today: today)
+            guard switchDay <= today else { throw StoreError.switchDayInFuture }
+            let switchSourceDay = try Self.sourceDay(forBudgetDay: switchDay)
             let url = try stateURL()
-            let previous = FileManager.default.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil
-            var state: DailySavingsState
-            if let previous {
-                do { state = try JSONDecoder().decode(DailySavingsState.self, from: previous) }
+            let baseState: DailySavingsState
+            if FileManager.default.fileExists(atPath: url.path) {
+                do { baseState = try JSONDecoder().decode(DailySavingsState.self, from: Data(contentsOf: url)) }
                 catch { throw DailySavingsError.invalidState }
             } else {
-                state = DailySavingsState(startDay: DailySavingsCalculator.dayKey(now, calendar: Self.calendar), monthlyBudgetCents: monthlyBudgetCents)
+                baseState = DailySavingsState(startDay: switchDay, monthlyBudgetCents: monthlyBudgetCents)
             }
-            let ledger = try events(context: context)
-            let exclusions = Set((defaults.string(forKey: "dailyExcludedCategories") ?? "ai,住房,水电煤,话费网费,社保,Rent,Utilities").split(separator: ",").map(String.init))
-            let computed = try DailySavingsCalculator.calculate(state: &state, monthlyBudgetCents: monthlyBudgetCents, events: ledger, now: now, calendar: Self.calendar, excludedCategories: exclusions)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            let encoded = try encoder.encode(state)
-            if encoded != previous {
-                try encoded.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+
+            try persistSourceStartDay(switchSourceDay)
+            if defaults.string(forKey: IncomeSavingsLedger.startDayKey) == nil {
+                defaults.set(baseState.startDay, forKey: IncomeSavingsLedger.startDayKey)
             }
-            // Shared only with the income split ledger; this is a date, not a balance or credential.
-            if defaults.string(forKey: "dailySavingsStartDay") != state.startDay {
-                defaults.set(state.startDay, forKey: "dailySavingsStartDay")
+
+            let budgetEvents = try events(context: context)
+            let legacyEvents = budgetEvents.filter { !$0.budgetExcluded }.map(\.legacyEvent)
+            let exclusions = Set((defaults.string(forKey: "dailyExcludedCategories")
+                ?? "ai,住房,水电煤,话费网费,社保,Rent,Utilities")
+                .split(separator: ",")
+                .map { Self.normalized(String($0)) })
+
+            var openingState = baseState
+            let switchDate = try Self.date(for: switchDay)
+            let legacyAtSwitch = try DailySavingsCalculator.calculate(
+                state: &openingState,
+                monthlyBudgetCents: monthlyBudgetCents,
+                events: legacyEvents,
+                now: switchDate,
+                calendar: Self.calendar,
+                excludedCategories: exclusions
+            )
+            let openingBuffer = legacyAtSwitch.savedThroughYesterdayCents
+            let openingFixed = IncomeSavingsLedger.shared.fixedFundedCents(
+                beforeSourceDay: switchSourceDay,
+                budgetMonth: String(switchDay.prefix(7))
+            )
+            let openingDeposit = IncomeSavingsLedger.shared.savedCents(beforeSourceDay: switchSourceDay)
+
+            let aiCategoryIDs = try Self.aiCategoryIDs()
+            let excludedNames = exclusions
+            let expenseByDay = try Self.expenseTotals(
+                in: budgetEvents,
+                through: today,
+                now: now,
+                excludedNames: excludedNames,
+                aiCategoryIDs: aiCategoryIDs
+            )
+            todaySpentCents = expenseByDay[today] ?? 0
+
+            var inputs: [IncomeDailyBudgetInput] = []
+            for budgetDay in try Self.days(from: switchDay, through: today) {
+                let sourceDay = try Self.sourceDay(forBudgetDay: budgetDay)
+                let source = IncomeSavingsLedger.shared.sourceDayData(for: sourceDay)
+                let income: IncomeDailyIncomeSnapshot
+                if let coWork = source.coWorkCents, let duo = source.duoCents {
+                    income = .complete(coWorkCents: coWork, duoCents: duo)
+                } else {
+                    income = .pending
+                }
+                let target = IncomeSavingsLedger.shared.fixedTargetCents(forSourceDay: sourceDay)
+                guard let target else { throw StoreError.incomeStorageUnavailable }
+                inputs.append(IncomeDailyBudgetInput(
+                    budgetDay: budgetDay,
+                    sourceDay: sourceDay,
+                    income: income,
+                    aiCostCents: try Self.totalAIExpense(
+                        in: budgetEvents,
+                        on: sourceDay,
+                        through: now,
+                        aiCategoryIDs: aiCategoryIDs
+                    ),
+                    eligibleExpenseCents: expenseByDay[budgetDay] ?? 0,
+                    monthlyFixedTargetCents: target
+                ))
             }
-            result = computed
-            startDay = state.startDay
+
+            let calculated = try IncomeDailyBudgetCalculator.calculate(
+                inputs: inputs,
+                switchBudgetDay: switchDay,
+                openingBufferCents: openingBuffer,
+                openingFixedFundingCents: openingFixed,
+                throughBudgetDay: today,
+                calendar: Self.calendar
+            )
+
+            result = legacyAtSwitch
+            incomeResult = calculated
+            totalDepositCents = Self.totalDeposits(opening: openingDeposit, days: calculated.days)
+            totalSavedCents = calculated.today.bufferIncludingTodayCents
+            fixedTargetCents = IncomeSavingsLedger.shared.fixedFundingTargetCents
+            fixedFundedCents = Self.currentMonthFixedFunding(
+                result: calculated,
+                switchDay: switchDay,
+                throughDay: today,
+                openingFixed: openingFixed
+            )
+            fixedHasPendingDays = fixedFundedCents == nil
+            showPendingTotals = totalDepositCents == nil || totalSavedCents == nil
+            startDay = baseState.startDay
             error = nil
         } catch {
-            result = nil
-            self.error = (error as? DailySavingsError)?.localizedDescription ?? "累计预算暂时无法保存或读取，原记录已保留，请重试。"
+            incomeResult = nil
+            totalDepositCents = nil
+            totalSavedCents = nil
+            fixedFundedCents = nil
+            fixedTargetCents = nil
+            showPendingTotals = true
+            fixedHasPendingDays = true
+            self.error = Self.errorMessage(for: error)
         }
     }
 
@@ -85,13 +198,30 @@ final class DailyBudgetStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
+    private func persistedSwitchDay(today: String) throws -> String {
+        if let value = defaults.string(forKey: switchBudgetDayKey) {
+            guard Self.isValidDay(value) else { throw StoreError.invalidSwitchDay }
+            return value
+        }
+        defaults.set(today, forKey: switchBudgetDayKey)
+        return today
+    }
+
+    private func persistSourceStartDay(_ sourceDay: String) throws {
+        if let value = defaults.string(forKey: IncomeSavingsLedger.sourceStartDayKey) {
+            guard Self.isValidDay(value), value == sourceDay else { throw StoreError.invalidSourceStartDay }
+            return
+        }
+        defaults.set(sourceDay, forKey: IncomeSavingsLedger.sourceStartDayKey)
+    }
+
     private func stateURL() throws -> URL {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appendingPathComponent("DailySavingsState.json")
     }
 
-    private func events(context: NSManagedObjectContext) throws -> [DailyAllowanceEvent] {
+    private func events(context: NSManagedObjectContext) throws -> [BudgetEvent] {
         let transactions = try context.fetch(NSFetchRequest<Transaction>(entityName: "Transaction"))
         let sources = try context.fetch(NSFetchRequest<NSManagedObject>(entityName: "QianjiSourceRecord"))
         let metadataRequest = NSFetchRequest<NSManagedObject>(entityName: "QianjiImportMetadata")
@@ -100,34 +230,301 @@ final class DailyBudgetStore: ObservableObject {
         let metadata = try context.fetch(metadataRequest).first
         let primary = metadata?.value(forKey: "primaryBookID") as? String
         let namespace = metadata?.value(forKey: "sourceNamespace") as? String
-        let byID = Dictionary(transactions.compactMap { transaction in transaction.id.map { ($0, transaction) } }, uniquingKeysWith: { first, _ in first })
-        func event(_ transaction: Transaction) throws -> DailyAllowanceEvent {
-            guard let date = transaction.date, transaction.amount.isFinite, transaction.amount >= 0,
-                  let cents = Int64(exactly: (transaction.amount * 100).rounded()) else { throw DailySavingsError.invalidAmount }
-            return DailyAllowanceEvent(date: date, category: transaction.category?.name ?? "未分类", amountCents: cents, kind: transaction.income ? .income : .expense)
+        let catalog = QianjiCategoryCatalog.shared
+        let byID = Dictionary(transactions.compactMap { transaction in
+            transaction.id.map { ($0, transaction) }
+        }, uniquingKeysWith: { first, _ in first })
+
+        func makeEvent(
+            date: Date,
+            category: String,
+            amount: Double,
+            income: Bool,
+            categoryID: String?,
+            categoryBookID: String?,
+            budgetExcluded: Bool = false
+        ) throws -> BudgetEvent {
+            guard amount.isFinite, amount >= 0,
+                  let cents = Int64(exactly: (amount * 100).rounded()) else {
+                throw DailySavingsError.invalidAmount
+            }
+            return BudgetEvent(
+                date: date,
+                category: category,
+                amountCents: cents,
+                income: income,
+                categoryID: categoryID,
+                categoryBookID: categoryBookID,
+                budgetExcluded: budgetExcluded
+            )
         }
-        var daily: [DailyAllowanceEvent] = []
+
+        var values: [BudgetEvent] = []
         for transaction in transactions where transaction.value(forKey: "qianjiSourceKey") == nil {
-            if let primary, let category = transaction.category,
-               let origin = QianjiCategoryCatalog.shared.record(for: category), origin.bookId != primary { continue }
-            let value = try event(transaction)
-            daily.append(value)
+            let categoryRecord = transaction.category.flatMap { catalog.record(for: $0) }
+            if let primary, let categoryRecord, categoryRecord.bookId != primary { continue }
+            guard let date = transaction.date else { throw DailySavingsError.invalidAmount }
+            values.append(try makeEvent(
+                date: date,
+                category: transaction.category?.name ?? "未分类",
+                amount: transaction.amount,
+                income: transaction.income,
+                categoryID: categoryRecord?.id,
+                categoryBookID: categoryRecord?.bookId
+            ))
         }
+
         for source in sources {
-            guard source.value(forKey: "sourceNamespace") as? String == namespace,
+            guard let primary, let namespace,
+                  source.value(forKey: "sourceNamespace") as? String == namespace,
                   source.value(forKey: "bookID") as? String == primary,
                   source.value(forKey: "currencyCode") as? String == "CNY" else { continue }
-            let value: DailyAllowanceEvent
+            let budgetExcluded = (source.value(forKey: "budgetExcluded") as? NSNumber)?.boolValue == true
             if let id = source.value(forKey: "projectionID") as? UUID {
-                guard let transaction = byID[id] else { continue }
-                value = try event(transaction)
+                guard let transaction = byID[id], let date = transaction.date else { continue }
+                let categoryRecord = transaction.category.flatMap { catalog.record(for: $0) }
+                values.append(try makeEvent(
+                    date: date,
+                    category: transaction.category?.name ?? "未分类",
+                    amount: transaction.amount,
+                    income: transaction.income,
+                    categoryID: categoryRecord?.id,
+                    categoryBookID: categoryRecord?.bookId,
+                    budgetExcluded: budgetExcluded
+                ))
             } else {
                 let amount = (source.value(forKey: "budgetExpenseCents") as? NSNumber)?.int64Value ?? 0
                 guard amount > 0, let date = source.value(forKey: "occurredAt") as? Date else { continue }
-                value = DailyAllowanceEvent(date: date, category: source.value(forKey: "categoryName") as? String ?? "未分类", amountCents: amount, kind: .expense)
+                let rawJSON = source.value(forKey: "rawJSON") as? String ?? ""
+                let categoryID = QianjiCategoryHistoryUsage.categoryID(from: rawJSON)
+                values.append(BudgetEvent(
+                    date: date,
+                    category: source.value(forKey: "categoryName") as? String ?? "未分类",
+                    amountCents: amount,
+                    income: false,
+                    categoryID: categoryID,
+                    categoryBookID: categoryID == nil ? nil : primary,
+                    budgetExcluded: budgetExcluded
+                ))
             }
-            if (source.value(forKey: "budgetExcluded") as? NSNumber)?.boolValue != true { daily.append(value) }
         }
-        return daily
+        return values
+    }
+
+    private static func aiCategoryIDs() throws -> Set<String> {
+        let primaryBookID = "-1"
+        let records = QianjiCategoryCatalog.shared.allCategoryRecords.filter { $0.bookId == primaryBookID }
+        guard records.contains(where: { $0.id == "91663764" }) else {
+            throw StoreError.aiCategoryUnavailable
+        }
+        var categoryIDs: Set<String> = ["91663764"]
+        var changed = true
+        while changed {
+            changed = false
+            for record in records where record.parentId.map(categoryIDs.contains) == true {
+                if categoryIDs.insert(record.id).inserted { changed = true }
+            }
+        }
+        return categoryIDs
+    }
+
+    private static func expenseTotals(
+        in events: [BudgetEvent],
+        through today: String,
+        now: Date,
+        excludedNames: Set<String>,
+        aiCategoryIDs: Set<String>
+    ) throws -> [String: Int64] {
+        var totals: [String: Int64] = [:]
+        for event in events where !event.income && !event.budgetExcluded && event.date <= now {
+            let day = DailySavingsCalculator.dayKey(event.date, calendar: Self.calendar)
+            guard day <= today,
+                  !excludedNames.contains(normalized(event.category)),
+                  !isAICost(event, categoryIDs: aiCategoryIDs) else { continue }
+            try add(event.amountCents, to: &totals[day, default: 0])
+        }
+        return totals
+    }
+
+    private static func totalAIExpense(
+        in events: [BudgetEvent],
+        on sourceDay: String,
+        through now: Date,
+        aiCategoryIDs: Set<String>
+    ) throws -> Int64 {
+        var total: Int64 = 0
+        for event in events where !event.income && !event.budgetExcluded && event.date <= now {
+            guard DailySavingsCalculator.dayKey(event.date, calendar: Self.calendar) == sourceDay,
+                  isAICost(event, categoryIDs: aiCategoryIDs) else { continue }
+            let next = total.addingReportingOverflow(event.amountCents)
+            guard !next.overflow else { throw StoreError.arithmeticOverflow }
+            total = next.partialValue
+        }
+        return total
+    }
+
+    private static func isAICost(_ event: BudgetEvent, categoryIDs: Set<String>) -> Bool {
+        event.categoryBookID == "-1" && event.categoryID.map(categoryIDs.contains) == true
+    }
+
+    private static func totalDeposits(
+        opening: Int64?,
+        days: [IncomeDailyBudgetDayResult]
+    ) -> Int64? {
+        guard var total = opening else { return nil }
+        for day in days {
+            guard let deposit = day.depositCents else { return nil }
+            let next = total.addingReportingOverflow(deposit)
+            guard !next.overflow else { return nil }
+            total = next.partialValue
+        }
+        return total
+    }
+
+    private static func currentMonthFixedFunding(
+        result: IncomeDailyBudgetResult,
+        switchDay: String,
+        throughDay: String,
+        openingFixed: Int64?
+    ) -> Int64? {
+        let month = String(throughDay.prefix(7))
+        let switchMonth = String(switchDay.prefix(7))
+        var funded: Int64
+        if month == switchMonth {
+            guard let openingFixed else { return nil }
+            funded = openingFixed
+        } else {
+            funded = 0
+        }
+        for day in result.days where day.budgetDay.hasPrefix(month) {
+            guard let reserve = day.fixedReserveCents else { return nil }
+            let next = funded.addingReportingOverflow(reserve)
+            guard !next.overflow else { return nil }
+            funded = next.partialValue
+        }
+        return funded
+    }
+
+    private static func add(_ amount: Int64, to total: inout Int64) throws {
+        let next = total.addingReportingOverflow(amount)
+        guard !next.overflow else { throw StoreError.arithmeticOverflow }
+        total = next.partialValue
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func errorMessage(for error: Error) -> String {
+        if let error = error as? StoreError { return error.localizedDescription }
+        if let error = error as? DailySavingsError { return error.localizedDescription }
+        if error is IncomeDailyBudgetCalculatorError {
+            return "每日收益预算数据无效或日期不连续，原记录已保留，请重试。"
+        }
+        return "每日收益预算暂时无法计算，原记录已保留，请重试。"
+    }
+
+    private static func days(from start: String, through end: String) throws -> [String] {
+        guard let first = try? date(for: start), let last = try? date(for: end), start <= end else {
+            throw StoreError.invalidSwitchDay
+        }
+        var result: [String] = []
+        var cursor = first
+        while DailySavingsCalculator.dayKey(cursor, calendar: Self.calendar) <= end {
+            result.append(DailySavingsCalculator.dayKey(cursor, calendar: Self.calendar))
+            guard let next = Self.calendar.date(byAdding: .day, value: 1, to: cursor) else {
+                throw StoreError.invalidSwitchDay
+            }
+            cursor = next
+        }
+        guard !result.isEmpty, result.last == end, first <= last else { throw StoreError.invalidSwitchDay }
+        return result
+    }
+
+    private static func sourceDay(forBudgetDay day: String) throws -> String {
+        let date = try Self.date(for: day)
+        guard let sourceDate = Self.calendar.date(byAdding: .day, value: -2, to: date) else {
+            throw StoreError.invalidSwitchDay
+        }
+        return DailySavingsCalculator.dayKey(sourceDate, calendar: Self.calendar)
+    }
+
+    private static func date(for day: String) throws -> Date {
+        guard isValidDay(day) else { throw StoreError.invalidSwitchDay }
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { throw StoreError.invalidSwitchDay }
+        var components = DateComponents()
+        components.year = parts[0]
+        components.month = parts[1]
+        components.day = parts[2]
+        components.hour = 0
+        components.timeZone = Self.calendar.timeZone
+        guard let value = Self.calendar.date(from: components),
+              DailySavingsCalculator.dayKey(value, calendar: Self.calendar) == day else {
+            throw StoreError.invalidSwitchDay
+        }
+        return value
+    }
+
+    private static func isValidDay(_ value: String) -> Bool {
+        guard value.count == 10 else { return false }
+        let parts = value.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              parts.allSatisfy({ $0.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }),
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+              (1...12).contains(month), year > 0 else { return false }
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = 0
+        components.timeZone = Self.calendar.timeZone
+        guard let date = Self.calendar.date(from: components) else { return false }
+        return DailySavingsCalculator.dayKey(date, calendar: Self.calendar) == value
+    }
+
+    private struct BudgetEvent {
+        let date: Date
+        let category: String
+        let amountCents: Int64
+        let income: Bool
+        let categoryID: String?
+        let categoryBookID: String?
+        let budgetExcluded: Bool
+
+        var legacyEvent: DailyAllowanceEvent {
+            DailyAllowanceEvent(
+                date: date,
+                category: category,
+                amountCents: amountCents,
+                kind: income ? .income : .expense
+            )
+        }
+    }
+
+    private enum StoreError: Error, LocalizedError {
+        case invalidSwitchDay
+        case invalidSourceStartDay
+        case switchDayInFuture
+        case aiCategoryUnavailable
+        case incomeStorageUnavailable
+        case arithmeticOverflow
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidSwitchDay:
+                return "每日预算切换日期无效，原记录已保留。"
+            case .invalidSourceStartDay:
+                return "收益来源起算日期与预算切换日期不一致，原记录已保留。"
+            case .switchDayInFuture:
+                return "每日预算切换日期晚于当前日期，暂时无法计算。"
+            case .aiCategoryUnavailable:
+                return "主账本 AI 分类目录尚未加载，暂时无法确认昨日 AI 成本。"
+            case .incomeStorageUnavailable:
+                return "收益记录无法读取，原记录已保留，请重试。"
+            case .arithmeticOverflow:
+                return "预算金额超出可计算范围，原记录已保留。"
+            }
+        }
     }
 }

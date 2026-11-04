@@ -1,0 +1,77 @@
+import Foundation
+
+private func beijingDay(_ value: String) -> Date {
+    let parts = value.split(separator: "-").compactMap { Int($0) }
+    precondition(parts.count == 3)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))!
+}
+
+private func income(_ app: HubIncomeApp, _ day: String, _ amount: String) -> HubIncomeReport {
+    HubIncomeReport(
+        app: app,
+        reportDate: day,
+        dataDate: day,
+        value: Decimal(string: amount, locale: Locale(identifier: "en_US_POSIX")),
+        display: nil,
+        state: .reported
+    )
+}
+
+@MainActor
+private func runIncomeBudgetLedgerAccessors() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let suite = "IncomeBudgetLedgerAccessors.\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else { fatalError("test defaults unavailable") }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("2026-11-04", forKey: IncomeSavingsLedger.startDayKey)
+    defaults.set("2026-11-03", forKey: IncomeSavingsLedger.sourceStartDayKey)
+
+    let ledger = IncomeSavingsLedger(
+        fileURL: root.appendingPathComponent("IncomeSavingsLedger.json"),
+        userDefaults: defaults,
+        now: beijingDay("2026-11-05")
+    )
+    precondition(ledger.record(report: income(.cowork, "2026-11-03", "100.00"), now: beijingDay("2026-11-05")))
+    precondition(ledger.record(report: income(.duo, "2026-11-03", "50.00"), now: beijingDay("2026-11-05")))
+    precondition(!ledger.record(report: income(.cowork, "2026-11-04", "25.00"), now: beijingDay("2026-11-05")),
+        "new mode cannot store a source day before it is settled")
+
+    let source = ledger.sourceDayData(for: "2026-11-03")
+    precondition(source.isComplete && source.coWorkCents == 10_000 && source.duoCents == 5_000,
+        "the source adapter exposes both persisted app values in cents")
+    precondition(ledger.sourceDayData(for: "2026-11-04").isComplete == false,
+        "a source day without both reports stays pending")
+    precondition(defaults.string(forKey: IncomeSavingsLedger.startDayKey) == "2026-11-04",
+        "the legacy income start day is unchanged")
+    precondition(ledger.savedCents(beforeSourceDay: "2026-11-03") == 0,
+        "the new rule opening excludes its switch source day")
+    precondition(ledger.savedCents(beforeSourceDay: "2026-11-04") == 0,
+        "the new source day before the original legacy range is not added to its opening")
+    precondition(ledger.fixedFundedCents(beforeSourceDay: "2026-11-03", budgetMonth: "2026-11") == 0,
+        "legacy fixed opening excludes the switch source day")
+    precondition(ledger.fixedFundedCents(beforeSourceDay: "2026-11-04", budgetMonth: "2026-11") == 0,
+        "the new source day before the original legacy range is not added to its opening")
+
+    precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-03") == 425_000)
+    try ledger.setFixedFundingTarget(cents: 500_000, now: beijingDay("2026-11-05"))
+    precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-03") == 425_000,
+        "an existing source day keeps its frozen target")
+    precondition(ledger.record(report: income(.cowork, "2026-11-04", "25.00"), now: beijingDay("2026-11-06")))
+    precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-04") == 500_000,
+        "the next new source day freezes the edited target once it is settled")
+
+    try ledger.setFixedFundingTarget(cents: 700_000, now: beijingDay("2026-12-01"))
+    precondition(ledger.record(report: income(.cowork, "2026-11-29", "10.00"), now: beijingDay("2026-12-01")))
+    precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-29") == 700_000,
+        "source plus two days crosses into and freezes the next budget month's target")
+}
+
+try await MainActor.run {
+    try runIncomeBudgetLedgerAccessors()
+}
+print("Income budget ledger accessors passed.")

@@ -1,0 +1,460 @@
+import Foundation
+
+/// A complete daily snapshot is required before an income-based allowance can be
+/// calculated. A missing app report is represented as `pending`, never as zero.
+public enum IncomeDailyIncomeSnapshot: Equatable {
+    case complete(coWorkCents: Int64, duoCents: Int64)
+    case pending
+}
+
+public enum IncomeDailyBudgetStatus: Equatable {
+    case ready
+    case pending
+}
+
+/// All money values are integer cents. `monthlyFixedTargetCents` is the frozen
+/// target associated with this source day, not a value looked up again on replay.
+public struct IncomeDailyBudgetInput: Equatable {
+    public let budgetDay: String
+    public let sourceDay: String
+    public let income: IncomeDailyIncomeSnapshot
+    public let aiCostCents: Int64
+    public let eligibleExpenseCents: Int64
+    public let monthlyFixedTargetCents: Int64
+
+    public init(
+        budgetDay: String,
+        sourceDay: String,
+        income: IncomeDailyIncomeSnapshot,
+        aiCostCents: Int64,
+        eligibleExpenseCents: Int64,
+        monthlyFixedTargetCents: Int64
+    ) {
+        self.budgetDay = budgetDay
+        self.sourceDay = sourceDay
+        self.income = income
+        self.aiCostCents = aiCostCents
+        self.eligibleExpenseCents = eligibleExpenseCents
+        self.monthlyFixedTargetCents = monthlyFixedTargetCents
+    }
+}
+
+public struct IncomeDailyBudgetDayResult: Equatable {
+    public let budgetDay: String
+    public let sourceDay: String
+    public let incomeStatus: IncomeDailyBudgetStatus
+    public let budgetStatus: IncomeDailyBudgetStatus
+    public let grossIncomeCents: Int64?
+    public let aiCostCents: Int64
+    public let netIncomeCents: Int64?
+    public let dailyFixedTargetCents: Int64
+    public let depositCents: Int64?
+    public let activeReserveCents: Int64?
+    public let fixedReserveCents: Int64?
+    public let livingBudgetCents: Int64?
+    public let eligibleExpenseCents: Int64
+    public let todayRemainingCents: Int64?
+    public let bufferThroughYesterdayCents: Int64?
+    /// Live balance includes today's active reserve and overspending, but does
+    /// not count living money that has not yet remained unspent at day close.
+    public let bufferIncludingTodayCents: Int64?
+    /// Projected balance after today's unused living allowance is settled.
+    public let bufferAtDayCloseCents: Int64?
+    public let todayUnspentLivingCents: Int64?
+    public let todayOverspendCents: Int64?
+    public let availableBufferBeforeOverspendCents: Int64?
+    public let uncoveredOverspendCents: Int64?
+}
+
+public struct IncomeDailyBudgetResult: Equatable {
+    public let switchBudgetDay: String
+    public let throughBudgetDay: String
+    public let days: [IncomeDailyBudgetDayResult]
+
+    /// Inputs are validated to cover at least one day, so `today` is present.
+    public var today: IncomeDailyBudgetDayResult { days[days.count - 1] }
+}
+
+public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
+    case invalidDay(String)
+    case invalidDateRange
+    case inputOutsideRange(String)
+    case duplicateBudgetDay(String)
+    case missingBudgetDay(String)
+    case sourceDayMismatch(budgetDay: String, supplied: String, expected: String)
+    case negativeOpeningBuffer(Int64)
+    case negativeAICost(day: String, cents: Int64)
+    case negativeEligibleExpense(day: String, cents: Int64)
+    case negativeFixedTarget(day: String, cents: Int64)
+    case invalidCalendarMonth(String)
+    case arithmeticOverflow(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidDay(let day):
+            return "Invalid Beijing day key: \(day)."
+        case .invalidDateRange:
+            return "The income budget date range is invalid."
+        case .inputOutsideRange(let day):
+            return "Budget day \(day) is outside the requested replay range."
+        case .duplicateBudgetDay(let day):
+            return "More than one income budget input was supplied for \(day)."
+        case .missingBudgetDay(let day):
+            return "Income budget input is missing for \(day); it cannot be treated as zero."
+        case .sourceDayMismatch(let budgetDay, let supplied, let expected):
+            return "Budget day \(budgetDay) must use source day \(expected), not \(supplied)."
+        case .negativeOpeningBuffer(let cents):
+            return "Opening buffer must be non-negative; received \(cents) cents."
+        case .negativeAICost(let day, let cents):
+            return "AI cost for \(day) must be non-negative; received \(cents) cents."
+        case .negativeEligibleExpense(let day, let cents):
+            return "Eligible expense for \(day) must be non-negative; received \(cents) cents."
+        case .negativeFixedTarget(let day, let cents):
+            return "Fixed target for \(day) must be non-negative; received \(cents) cents."
+        case .invalidCalendarMonth(let day):
+            return "The calendar could not determine the budget month for \(day)."
+        case .arithmeticOverflow(let operation):
+            return "Income budget arithmetic overflowed while \(operation)."
+        }
+    }
+}
+
+/// Replays daily income allocations from a migration opening balance. A budget
+/// day uses the actual income source day two Beijing calendar days earlier; the
+/// intervening day is the evening settlement day. Callers should pass every day
+/// in the range, using `.pending` for incomplete reports.
+public enum IncomeDailyBudgetCalculator {
+    public static func calculate(
+        inputs: [IncomeDailyBudgetInput],
+        switchBudgetDay: String,
+        openingBufferCents: Int64,
+        openingFixedFundingCents: Int64?,
+        throughBudgetDay: String,
+        calendar: Calendar
+    ) throws -> IncomeDailyBudgetResult {
+        guard openingBufferCents >= 0 else {
+            throw IncomeDailyBudgetCalculatorError.negativeOpeningBuffer(openingBufferCents)
+        }
+        guard let firstDate = date(for: switchBudgetDay, calendar: calendar) else {
+            throw IncomeDailyBudgetCalculatorError.invalidDay(switchBudgetDay)
+        }
+        guard let lastDate = date(for: throughBudgetDay, calendar: calendar) else {
+            throw IncomeDailyBudgetCalculatorError.invalidDay(throughBudgetDay)
+        }
+        guard firstDate <= lastDate else {
+            throw IncomeDailyBudgetCalculatorError.invalidDateRange
+        }
+        if let openingFixedFundingCents, openingFixedFundingCents < 0 {
+            throw IncomeDailyBudgetCalculatorError.negativeFixedTarget(
+                day: switchBudgetDay,
+                cents: openingFixedFundingCents
+            )
+        }
+
+        var inputByDay: [String: IncomeDailyBudgetInput] = [:]
+        for input in inputs {
+            guard let budgetDate = date(for: input.budgetDay, calendar: calendar) else {
+                throw IncomeDailyBudgetCalculatorError.invalidDay(input.budgetDay)
+            }
+            guard input.budgetDay >= switchBudgetDay, input.budgetDay <= throughBudgetDay else {
+                throw IncomeDailyBudgetCalculatorError.inputOutsideRange(input.budgetDay)
+            }
+            guard let sourceDate = date(for: input.sourceDay, calendar: calendar) else {
+                throw IncomeDailyBudgetCalculatorError.invalidDay(input.sourceDay)
+            }
+            guard let expectedSourceDate = calendar.date(byAdding: .day, value: -2, to: budgetDate) else {
+                throw IncomeDailyBudgetCalculatorError.invalidDateRange
+            }
+            let expectedSourceDay = dayKey(expectedSourceDate, calendar: calendar)
+            guard input.sourceDay == expectedSourceDay else {
+                throw IncomeDailyBudgetCalculatorError.sourceDayMismatch(
+                    budgetDay: input.budgetDay,
+                    supplied: input.sourceDay,
+                    expected: expectedSourceDay
+                )
+            }
+            guard sourceDate < budgetDate else {
+                throw IncomeDailyBudgetCalculatorError.sourceDayMismatch(
+                    budgetDay: input.budgetDay,
+                    supplied: input.sourceDay,
+                    expected: expectedSourceDay
+                )
+            }
+            guard input.aiCostCents >= 0 else {
+                throw IncomeDailyBudgetCalculatorError.negativeAICost(day: input.sourceDay, cents: input.aiCostCents)
+            }
+            guard input.eligibleExpenseCents >= 0 else {
+                throw IncomeDailyBudgetCalculatorError.negativeEligibleExpense(day: input.budgetDay, cents: input.eligibleExpenseCents)
+            }
+            guard input.monthlyFixedTargetCents >= 0 else {
+                throw IncomeDailyBudgetCalculatorError.negativeFixedTarget(day: input.sourceDay, cents: input.monthlyFixedTargetCents)
+            }
+            guard inputByDay[input.budgetDay] == nil else {
+                throw IncomeDailyBudgetCalculatorError.duplicateBudgetDay(input.budgetDay)
+            }
+            inputByDay[input.budgetDay] = input
+        }
+
+        var expectedDates: [Date] = []
+        var cursor = firstDate
+        while cursor <= lastDate {
+            expectedDates.append(cursor)
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else {
+                throw IncomeDailyBudgetCalculatorError.invalidDateRange
+            }
+            cursor = next
+        }
+
+        let expectedKeys = expectedDates.map { dayKey($0, calendar: calendar) }
+        for key in expectedKeys where inputByDay[key] == nil {
+            throw IncomeDailyBudgetCalculatorError.missingBudgetDay(key)
+        }
+
+        let switchBudgetMonth = String(switchBudgetDay.prefix(7))
+        var fixedFundedByBudgetMonth: [String: Int64] = [:]
+        var fixedFundingKnownMonths = Set<String>()
+        if let openingFixedFundingCents {
+            fixedFundedByBudgetMonth[switchBudgetMonth] = openingFixedFundingCents
+            fixedFundingKnownMonths.insert(switchBudgetMonth)
+        }
+        var fixedFundingUnknownMonths = Set<String>()
+
+        var bufferBalance: Int64? = openingBufferCents
+        var results: [IncomeDailyBudgetDayResult] = []
+        results.reserveCapacity(expectedKeys.count)
+
+        for budgetDay in expectedKeys {
+            let input = inputByDay[budgetDay]!
+            let budgetDate = date(for: budgetDay, calendar: calendar)!
+            let budgetMonth = String(budgetDay.prefix(7))
+            if budgetMonth != switchBudgetMonth && !fixedFundingUnknownMonths.contains(budgetMonth) {
+                fixedFundingKnownMonths.insert(budgetMonth)
+                fixedFundedByBudgetMonth[budgetMonth] = fixedFundedByBudgetMonth[budgetMonth] ?? 0
+            }
+            let fixedDayTarget = try dailyFixedTarget(
+                monthlyTarget: input.monthlyFixedTargetCents,
+                budgetDate: budgetDate,
+                budgetDay: budgetDay,
+                calendar: calendar
+            )
+            let bufferThroughYesterday = bufferBalance
+
+            guard case .complete(let coWorkCents, let duoCents) = input.income else {
+                fixedFundingKnownMonths.remove(budgetMonth)
+                fixedFundingUnknownMonths.insert(budgetMonth)
+                bufferBalance = nil
+                results.append(IncomeDailyBudgetDayResult(
+                    budgetDay: budgetDay,
+                    sourceDay: input.sourceDay,
+                    incomeStatus: .pending,
+                    budgetStatus: .pending,
+                    grossIncomeCents: nil,
+                    aiCostCents: input.aiCostCents,
+                    netIncomeCents: nil,
+                    dailyFixedTargetCents: fixedDayTarget,
+                    depositCents: nil,
+                    activeReserveCents: nil,
+                    fixedReserveCents: nil,
+                    livingBudgetCents: nil,
+                    eligibleExpenseCents: input.eligibleExpenseCents,
+                    todayRemainingCents: nil,
+                    bufferThroughYesterdayCents: bufferThroughYesterday,
+                    bufferIncludingTodayCents: nil,
+                    bufferAtDayCloseCents: nil,
+                    todayUnspentLivingCents: nil,
+                    todayOverspendCents: nil,
+                    availableBufferBeforeOverspendCents: nil,
+                    uncoveredOverspendCents: nil
+                ))
+                continue
+            }
+
+            let grossIncome = try checkedAdd(coWorkCents, duoCents, operation: "adding the two app incomes")
+            let incomeAfterCosts = try checkedSubtract(grossIncome, input.aiCostCents, operation: "subtracting AI costs")
+            let netIncome = max(0, incomeAfterCosts)
+            let deposit: Int64
+            let activeReserve: Int64
+            let fixedReserve: Int64?
+            let livingBudget: Int64?
+            let budgetStatus: IncomeDailyBudgetStatus
+
+            if netIncome <= fixedDayTarget {
+                deposit = 0
+                activeReserve = 0
+                fixedReserve = 0
+                livingBudget = netIncome
+                budgetStatus = .ready
+            } else {
+                deposit = netIncome / 2
+                activeReserve = netIncome / 10
+                let remainder = try checkedSubtract(
+                    try checkedSubtract(netIncome, deposit, operation: "subtracting deposit allocation"),
+                    activeReserve,
+                    operation: "subtracting active reserve allocation"
+                )
+
+                if fixedDayTarget == 0 {
+                    fixedReserve = 0
+                    livingBudget = remainder
+                    budgetStatus = .ready
+                } else if fixedFundingKnownMonths.contains(budgetMonth) {
+                    let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth] ?? 0
+                    let targetRemainder = input.monthlyFixedTargetCents > alreadyFunded
+                        ? input.monthlyFixedTargetCents - alreadyFunded
+                        : 0
+                    let contribution = min(remainder, fixedDayTarget, targetRemainder)
+                    fixedReserve = contribution
+                    livingBudget = try checkedSubtract(remainder, contribution, operation: "allocating the remaining amount to living expenses")
+                    budgetStatus = .ready
+                } else {
+                    fixedReserve = nil
+                    livingBudget = nil
+                    budgetStatus = .pending
+                }
+            }
+
+            if fixedFundingKnownMonths.contains(budgetMonth), let fixedReserve {
+                let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth] ?? 0
+                fixedFundedByBudgetMonth[budgetMonth] = try checkedAdd(
+                    alreadyFunded,
+                    fixedReserve,
+                    operation: "adding fixed funding for the budget month"
+                )
+            }
+
+            let todayRemaining: Int64?
+            let todayUnspent: Int64?
+            let todayOverspend: Int64?
+            let bufferBeforeOverspend: Int64?
+            let bufferIncludingToday: Int64?
+            let uncoveredOverspend: Int64?
+            let bufferAtDayClose: Int64?
+            if let livingBudget {
+                let remaining = try checkedSubtract(livingBudget, input.eligibleExpenseCents, operation: "subtracting today's eligible expenses")
+                todayRemaining = remaining
+                todayUnspent = max(0, remaining)
+                todayOverspend = remaining < 0 ? -remaining : 0
+
+                if let openingBuffer = bufferBalance {
+                    let available = try checkedAdd(openingBuffer, activeReserve, operation: "adding today's active reserve to the opening buffer")
+                    bufferBeforeOverspend = available
+                    let overspend = todayOverspend!
+                    let liveBalance = available > overspend ? available - overspend : 0
+                    let uncovered = overspend > available ? overspend - available : 0
+                    bufferIncludingToday = liveBalance
+                    uncoveredOverspend = uncovered
+                    let closeBalance = try checkedAdd(
+                        liveBalance,
+                        todayUnspent!,
+                        operation: "adding today's unspent living allowance at day close"
+                    )
+                    bufferAtDayClose = closeBalance
+                    bufferBalance = closeBalance
+                } else {
+                    bufferBeforeOverspend = nil
+                    bufferIncludingToday = nil
+                    uncoveredOverspend = nil
+                    bufferAtDayClose = nil
+                }
+            } else {
+                todayRemaining = nil
+                todayUnspent = nil
+                todayOverspend = nil
+                bufferBeforeOverspend = nil
+                bufferIncludingToday = nil
+                uncoveredOverspend = nil
+                bufferAtDayClose = nil
+                bufferBalance = nil
+            }
+
+            results.append(IncomeDailyBudgetDayResult(
+                budgetDay: budgetDay,
+                sourceDay: input.sourceDay,
+                incomeStatus: .ready,
+                budgetStatus: budgetStatus,
+                grossIncomeCents: grossIncome,
+                aiCostCents: input.aiCostCents,
+                netIncomeCents: netIncome,
+                dailyFixedTargetCents: fixedDayTarget,
+                depositCents: deposit,
+                activeReserveCents: activeReserve,
+                fixedReserveCents: fixedReserve,
+                livingBudgetCents: livingBudget,
+                eligibleExpenseCents: input.eligibleExpenseCents,
+                todayRemainingCents: todayRemaining,
+                bufferThroughYesterdayCents: bufferThroughYesterday,
+                bufferIncludingTodayCents: bufferIncludingToday,
+                bufferAtDayCloseCents: bufferAtDayClose,
+                todayUnspentLivingCents: todayUnspent,
+                todayOverspendCents: todayOverspend,
+                availableBufferBeforeOverspendCents: bufferBeforeOverspend,
+                uncoveredOverspendCents: uncoveredOverspend
+            ))
+
+        }
+
+        return IncomeDailyBudgetResult(
+            switchBudgetDay: switchBudgetDay,
+            throughBudgetDay: throughBudgetDay,
+            days: results
+        )
+    }
+
+    private static func dailyFixedTarget(
+        monthlyTarget: Int64,
+        budgetDate: Date,
+        budgetDay: String,
+        calendar: Calendar
+    ) throws -> Int64 {
+        guard let days = calendar.range(of: .day, in: .month, for: budgetDate),
+              let dayCount = Int64(exactly: days.count),
+              let dayOfMonth = Int64(exactly: calendar.component(.day, from: budgetDate)),
+              dayCount > 0 else {
+            throw IncomeDailyBudgetCalculatorError.invalidCalendarMonth(budgetDay)
+        }
+        let base = monthlyTarget / dayCount
+        let remainder = monthlyTarget % dayCount
+        return try checkedAdd(base, dayOfMonth <= remainder ? 1 : 0, operation: "distributing the monthly fixed target")
+    }
+
+    private static func date(for key: String, calendar: Calendar) -> Date? {
+        let pieces = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard key.count == 10,
+              pieces.count == 3,
+              pieces[0].count == 4,
+              pieces[1].count == 2,
+              pieces[2].count == 2,
+              pieces.allSatisfy({ $0.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }),
+              let year = Int(pieces[0]),
+              let month = Int(pieces[1]),
+              let day = Int(pieces[2]) else { return nil }
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = 12
+        guard let value = calendar.date(from: components), dayKey(value, calendar: calendar) == key else { return nil }
+        return value
+    }
+
+    private static func dayKey(_ date: Date, calendar: Calendar) -> String {
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
+    }
+
+    private static func checkedAdd(_ lhs: Int64, _ rhs: Int64, operation: String) throws -> Int64 {
+        let value = lhs.addingReportingOverflow(rhs)
+        guard !value.overflow else {
+            throw IncomeDailyBudgetCalculatorError.arithmeticOverflow(operation)
+        }
+        return value.partialValue
+    }
+
+    private static func checkedSubtract(_ lhs: Int64, _ rhs: Int64, operation: String) throws -> Int64 {
+        let value = lhs.subtractingReportingOverflow(rhs)
+        guard !value.overflow else {
+            throw IncomeDailyBudgetCalculatorError.arithmeticOverflow(operation)
+        }
+        return value.partialValue
+    }
+}

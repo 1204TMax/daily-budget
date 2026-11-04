@@ -1,10 +1,18 @@
 import Combine
 import Foundation
 
+struct IncomeSavingsSourceDay: Equatable {
+    let coWorkCents: Int64?
+    let duoCents: Int64?
+
+    var isComplete: Bool { coWorkCents != nil && duoCents != nil }
+}
+
 @MainActor
 final class IncomeSavingsLedger: ObservableObject {
     static let shared = IncomeSavingsLedger()
     static let startDayKey = "dailySavingsStartDay"
+    static let sourceStartDayKey = "incomeBudgetSourceStartDay"
 
     @Published private(set) var totalSavedCents: Int64 = 0
     @Published private(set) var lastIncomeDay: String?
@@ -118,7 +126,9 @@ final class IncomeSavingsLedger: ObservableObject {
             var next = current
             if next.fixedDayTargets?[dataDate] == nil {
                 var dayTargets = next.fixedDayTargets ?? [:]
-                dayTargets[dataDate] = Self.target(for: String(dataDate.prefix(7)), history: current.fixedTargetHistory)
+                let targetOffset = defaults.string(forKey: Self.sourceStartDayKey) == nil ? 1 : 2
+                let targetMonth = Self.offsetDay(dataDate, by: targetOffset).map { String($0.prefix(7)) } ?? String(dataDate.prefix(7))
+                dayTargets[dataDate] = Self.target(for: targetMonth, history: current.fixedTargetHistory)
                 next.fixedDayTargets = dayTargets
             }
             if let index = next.entries.firstIndex(where: { $0.key == entry.key }) {
@@ -223,6 +233,78 @@ final class IncomeSavingsLedger: ObservableObject {
         refresh(now: now)
     }
 
+    /// Returns only persisted, published reports for one source day. A missing app report stays
+    /// missing so callers cannot accidentally treat an incomplete day as zero income.
+    func sourceDayData(for day: String) -> IncomeSavingsSourceDay {
+        guard Self.isValidDay(day), let cache, storageError == nil else {
+            return IncomeSavingsSourceDay(coWorkCents: nil, duoCents: nil)
+        }
+        let entries = cache.entries.filter { $0.dataDate == day }
+        return IncomeSavingsSourceDay(
+            coWorkCents: entries.first(where: { $0.app == HubIncomeApp.cowork.rawValue })?.amountCents,
+            duoCents: entries.first(where: { $0.app == HubIncomeApp.duo.rawValue })?.amountCents
+        )
+    }
+
+    /// The frozen target for a source day, or the effective target for its month when that day
+    /// has not yet been recorded. `record` freezes the value on first receipt of that day.
+    func fixedTargetCents(forSourceDay day: String) -> Int64? {
+        guard Self.isValidDay(day), let cache, storageError == nil else { return nil }
+        let targetOffset = defaults.string(forKey: Self.sourceStartDayKey) == nil ? 1 : 2
+        let targetMonth = Self.offsetDay(day, by: targetOffset).map { String($0.prefix(7)) } ?? String(day.prefix(7))
+        return cache.fixedDayTargets?[day]
+            ?? Self.target(for: targetMonth, history: cache.fixedTargetHistory)
+    }
+
+    /// Recreates the legacy 50% income-savings opening using only source days before the switch.
+    /// This keeps the old gross history while letting the new daily rule own switch day onward.
+    func savedCents(beforeSourceDay day: String) -> Int64? {
+        guard Self.isValidDay(day), let cache, storageError == nil else { return nil }
+        guard let start = defaults.string(forKey: Self.startDayKey), Self.isValidDay(start) else {
+            return cache.entries.contains(where: { $0.dataDate < day }) ? nil : 0
+        }
+        guard start < day else { return 0 }
+        let entries = cache.entries.filter { $0.dataDate >= start && $0.dataDate < day }
+        do { return try Self.total(Self.dailyIncome(entries)) }
+        catch { return nil }
+    }
+
+    /// Recreates the legacy fixed-funding progress for the source month before the switch.
+    /// It deliberately applies the original gross-income rule only to earlier source days.
+    func fixedFundedCents(beforeSourceDay day: String, budgetMonth month: String) -> Int64? {
+        guard Self.isValidDay(day), Self.isValidMonth(month), let cache, storageError == nil else { return nil }
+        guard let start = defaults.string(forKey: Self.startDayKey), Self.isValidDay(start) else {
+            return cache.entries.contains(where: { $0.dataDate < day }) ? nil : 0
+        }
+        guard start < day else { return 0 }
+        let entries = cache.entries.filter {
+            $0.dataDate >= start && $0.dataDate < day && $0.dataDate.hasPrefix(month)
+        }
+        do {
+            let dailyIncome = try Self.dailyIncome(entries)
+            let monthDate = Self.date(for: "\(month)-01")!
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let daysInMonth = Int64(calendar.range(of: .day, in: .month, for: monthDate)!.count)
+            var funded: Int64 = 0
+            for sourceDay in dailyIncome.keys.sorted() {
+                let income = max(0, dailyIncome[sourceDay]!)
+                let afterSavings = income - income / 2
+                let target = cache.fixedDayTargets?[sourceDay]
+                    ?? Self.target(for: month, history: cache.fixedTargetHistory)
+                let dayNumber = Int64(sourceDay.suffix(2))!
+                let dailyTarget = target / daysInMonth + (dayNumber <= target % daysInMonth ? 1 : 0)
+                let contribution = min(afterSavings, dailyTarget, max(0, target - funded))
+                let next = funded.addingReportingOverflow(contribution)
+                guard !next.overflow else { return nil }
+                funded = next.partialValue
+            }
+            return funded
+        } catch {
+            return nil
+        }
+    }
+
     func noteRefreshFailure() {
         transientError = "部分历史收益日报暂时无法补取，待更新日期会保留并在后续刷新时重试。"
         publishError()
@@ -262,14 +344,37 @@ final class IncomeSavingsLedger: ObservableObject {
 
     private func validRange(now: Date) -> (start: String, today: String)? {
         let today = Self.dayKey(now)
-        guard let start = defaults.string(forKey: Self.startDayKey), Self.isValidDay(start), start <= today else {
+        let sourceStart = defaults.string(forKey: Self.sourceStartDayKey)
+        let upperBound = sourceStart == nil ? today : (Self.offsetDay(today, by: -2) ?? "")
+        let legacyStart = defaults.string(forKey: Self.startDayKey)
+        let start: String?
+        if let sourceStart {
+            guard Self.isValidDay(sourceStart) else {
+                startDayError = "收益起算日期无效，暂未累计收益。"
+                publishError()
+                return nil
+            }
+            if let legacyStart {
+                guard Self.isValidDay(legacyStart) else {
+                    startDayError = "原收益起算日期无效，暂未累计收益。"
+                    publishError()
+                    return nil
+                }
+                start = min(legacyStart, sourceStart)
+            } else {
+                start = sourceStart
+            }
+        } else {
+            start = legacyStart
+        }
+        guard let start, Self.isValidDay(start), Self.isValidDay(upperBound), start <= upperBound else {
             startDayError = "存款起算日尚未设置或无效，暂未累计收益。"
             publishError()
             return nil
         }
         startDayError = nil
         publishError()
-        return (start, today)
+        return (start, upperBound)
     }
 
     private func publishError() {
@@ -445,11 +550,15 @@ final class IncomeSavingsLedger: ObservableObject {
     }
 
     private static func nextDay(after day: String) -> String? {
+        offsetDay(day, by: 1)
+    }
+
+    private static func offsetDay(_ day: String, by offset: Int) -> String? {
         guard let date = date(for: day) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        guard let next = calendar.date(byAdding: .day, value: 1, to: date) else { return nil }
-        return dayKey(next)
+        guard let adjusted = calendar.date(byAdding: .day, value: offset, to: date) else { return nil }
+        return dayKey(adjusted)
     }
 
     private enum LedgerError: Error {

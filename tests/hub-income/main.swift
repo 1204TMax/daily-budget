@@ -9,6 +9,20 @@ precondition(pending.value == nil)
 precondition(pending.amountText == "待更新")
 precondition(pending.dataDate == "2026-11-04")
 
+let pendingDay = HubIncomeDaySnapshot(day: "2026-11-04", reports: [
+    .cowork: HubIncomeReport(
+        app: .cowork,
+        reportDate: "2026-11-04",
+        dataDate: "2026-11-04",
+        value: Decimal(string: "12.34"),
+        display: "¥12.34",
+        state: .reported
+    ),
+    .duo: pending,
+])
+precondition(!pendingDay.isComplete)
+precondition(pendingDay.totalCents == nil)
+
 let zeroFixture = Data(
     #"{"app":"cowork","reportDate":"2026-11-04","cards":[{"id":"proceeds","value":0,"display":"¥0","state":"reported","incomeDate":"2026-11-03","dataDate":"2026-11-03","asOf":"2026-11-03T00:00:00Z"}]}"#.utf8
 )
@@ -16,7 +30,71 @@ let zero = try HubIncomePayloadDecoder.decode(zeroFixture, for: .cowork)
 precondition(zero.state == .reported)
 precondition(zero.value == Decimal.zero)
 precondition(zero.amountText == "¥0")
+precondition(zero.amountWithoutCurrencySymbolText == "0.00")
 precondition(zero.dataDate == "2026-11-03")
+
+let wrongSourceDay = HubIncomeDaySnapshot(day: "2026-11-04", reports: [
+    .cowork: zero,
+    .duo: HubIncomeReport(
+        app: .duo,
+        reportDate: "2026-11-04",
+        dataDate: "2026-11-04",
+        value: Decimal.zero,
+        display: "¥0",
+        state: .reported
+    ),
+])
+precondition(!wrongSourceDay.isComplete)
+precondition(wrongSourceDay.totalCents == nil)
+
+let reportedZeros = HubIncomeDaySnapshot(day: "2026-11-04", reports: [
+    .cowork: HubIncomeReport(
+        app: .cowork,
+        reportDate: "2026-11-04",
+        dataDate: "2026-11-04",
+        value: Decimal.zero,
+        display: "¥0",
+        state: .reported
+    ),
+    .duo: HubIncomeReport(
+        app: .duo,
+        reportDate: "2026-11-04",
+        dataDate: "2026-11-04",
+        value: Decimal.zero,
+        display: "¥0",
+        state: .reported
+    ),
+])
+precondition(reportedZeros.isComplete)
+precondition(reportedZeros.totalCents == 0)
+
+let preciseDay = HubIncomeDaySnapshot(day: "2026-11-04", reports: [
+    .cowork: HubIncomeReport(
+        app: .cowork,
+        reportDate: "2026-11-04",
+        dataDate: "2026-11-04",
+        value: Decimal(string: "1.005"),
+        display: nil,
+        state: .reported
+    ),
+    .duo: HubIncomeReport(
+        app: .duo,
+        reportDate: "2026-11-04",
+        dataDate: "2026-11-04",
+        value: Decimal(string: "0.23"),
+        display: nil,
+        state: .reported
+    ),
+])
+precondition(preciseDay.isComplete)
+precondition(preciseDay.totalCents == 124)
+
+do {
+    _ = try HubIncomePayloadDecoder.decode(zeroFixture, for: .cowork, requestedDay: "2026-11-05")
+    preconditionFailure("An exact-day request must reject a different reportDate.")
+} catch HubIncomeDecodeError.reportDateMismatch {
+    // Expected: the report selected by the server must match the requested day.
+}
 
 let missingFixture = Data(
     #"{"app":"duo","reportDate":"2026-11-04","cards":[]}"#.utf8
@@ -26,4 +104,11 @@ precondition(missing.state == .missing)
 precondition(missing.value == nil)
 precondition(missing.amountText == "暂无数据")
 
-print("Hub income decoder fixtures passed.")
+let missingDay = HubIncomeDaySnapshot(day: "2026-11-04", reports: [
+    .cowork: missing,
+    .duo: pending,
+])
+precondition(!missingDay.isComplete)
+precondition(missingDay.totalCents == nil)
+
+print("Hub income date and amount fixtures passed.")

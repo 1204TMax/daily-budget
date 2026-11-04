@@ -40,36 +40,55 @@ struct CustomTabBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            TabButton(image: "Today", symbol: "sun.max", title: "今日", zoomed: isZoomed, currentTab: $currentTab)
+            TabButton(
+                image: "Today",
+                symbol: "sun.max",
+                title: "今日",
+                zoomed: isZoomed,
+                currentTab: $currentTab,
+                selectedSymbol: "house.fill",
+                selectedTint: BudgetHomeStyle.primaryActionGreen
+            )
 
             TabButton(image: "Log", title: "账单", zoomed: isZoomed, currentTab: $currentTab)
 
-            ZStack {
-                RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.DarkBackground.opacity(0.6))
-                    .frame(width: 95, height: 68)
+            ZStack(alignment: .top) {
+                Circle()
+                    .fill(BudgetHomeStyle.primaryActionGreen.opacity(0.12))
+                    .frame(width: 92, height: 92)
+                    .offset(y: -26)
                     .opacity(self.animate ? 0 : 1)
                     .scaleEffect(self.animate ? 1 : 0.4)
 
-                RoundedRectangle(cornerRadius: 20.5, style: .continuous).fill(Color.DarkBackground.opacity(0.8))
-                    .frame(width: 80, height: 53)
+                Circle()
+                    .fill(BudgetHomeStyle.primaryActionGreen.opacity(0.18))
+                    .frame(width: 76, height: 76)
+                    .offset(y: -26)
                     .opacity(self.animate ? 0 : 1)
                     .scaleEffect(self.animate ? 1 : 0.6)
+
+                VStack(spacing: 5) {
+                    Color.clear
+                        .frame(width: 28, height: 28)
+                        .accessibilityHidden(true)
+                    Text("记账")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color.GreyIcon)
+                }
 
                 Button {
                     let impactMed = UIImpactFeedbackGenerator(style: .light)
                     impactMed.impactOccurred()
-
                     addTransaction = true
-
                 } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "plus")
-                        Text("记账").font(.system(size: 10, weight: .medium))
-                    }
+                    Image(systemName: "plus")
+                        .contentShape(Circle())
                 }
                 .buttonStyle(MyButtonStyle())
-                .padding(15)
+                .accessibilityLabel("Add New Transaction")
+                .offset(y: -26)
             }
+            .frame(width: 80, height: 45)
             .onAppear {
                 if transactions.isEmpty {
                     withAnimation(.easeInOut(duration: 1.9).repeatForever(autoreverses: false)) {
@@ -149,10 +168,16 @@ struct CustomTabBar: View {
 struct MyButtonStyle: ButtonStyle {
     func makeBody(configuration: Self.Configuration) -> some View {
         configuration.label
-            .font(.system(size: 20, weight: .bold))
-            .foregroundColor(Color.LightIcon)
-            .frame(width: 65, height: 38)
-            .background(configuration.isPressed ? Color.SubtitleText : Color.DarkBackground, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .font(.system(size: 28, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: 58, height: 58)
+            .background(
+                configuration.isPressed
+                    ? BudgetHomeStyle.primaryActionGreen.opacity(0.82)
+                    : BudgetHomeStyle.primaryActionGreen,
+                in: Circle()
+            )
+            .shadow(color: BudgetHomeStyle.primaryActionGreen.opacity(0.3), radius: 6, x: 0, y: 3)
     }
 }
 
@@ -174,6 +199,8 @@ struct TabButton: View {
     var title: String? = nil
     var zoomed: Bool
     @Binding var currentTab: String
+    var selectedSymbol: String? = nil
+    var selectedTint: Color? = nil
 
     var body: some View {
         Button {
@@ -181,9 +208,11 @@ struct TabButton: View {
                 currentTab = image
             }
         } label: {
+            let isSelected = currentTab == image
+            let displaySymbol = isSelected ? (selectedSymbol ?? symbol) : symbol
             VStack(spacing: 5) {
-                if let symbol = symbol {
-                    Image(systemName: symbol)
+                if let displaySymbol {
+                    Image(systemName: displaySymbol)
                         .font(.system(size: 24))
                         .frame(width: 28, height: 28)
                 } else {
@@ -196,7 +225,11 @@ struct TabButton: View {
             }
             .animation(.easeInOut(duration: 0.3), value: currentTab)
             .frame(maxWidth: .infinity)
-            .foregroundColor(currentTab == image ? Color.DarkIcon : Color.GreyIcon)
+            .foregroundColor(
+                isSelected
+                    ? selectedTint ?? Color.DarkIcon
+                    : Color.GreyIcon
+            )
         }
         .buttonStyle(BouncyButton(duration: 0.3, scale: 0.6))
         .accessibilityLabel(title ?? "\(image) tab")

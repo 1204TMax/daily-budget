@@ -1,8 +1,10 @@
+#if !HUB_INCOME_MODEL_ONLY
 import Combine
-import Foundation
 import CoreData
+#endif
+import Foundation
 
-enum HubIncomeApp: String, CaseIterable, Identifiable {
+enum HubIncomeApp: String, CaseIterable, Identifiable, Sendable {
     case cowork
     case duo
 
@@ -16,7 +18,7 @@ enum HubIncomeApp: String, CaseIterable, Identifiable {
     }
 }
 
-enum HubIncomeState: Equatable {
+enum HubIncomeState: Equatable, Sendable {
     case reported
     case pending
     case unavailable
@@ -36,7 +38,7 @@ enum HubIncomeState: Equatable {
     }
 }
 
-struct HubIncomeReport: Equatable, Identifiable {
+struct HubIncomeReport: Equatable, Identifiable, Sendable {
     let app: HubIncomeApp
     let reportDate: String?
     let dataDate: String?
@@ -67,6 +69,16 @@ struct HubIncomeReport: Equatable, Identifiable {
         }
     }
 
+    var amountWithoutCurrencySymbolText: String {
+        guard state == .reported, let value else { return "金额待确认" }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 2
+        return formatter.string(from: value as NSDecimalNumber) ?? "金额不可用"
+    }
+
     var dataDateAndStateText: String {
         let date = dataDate.map { "数据日期 \($0)" } ?? "数据日期暂无"
         return "\(date) · \(state.title)"
@@ -76,8 +88,62 @@ struct HubIncomeReport: Equatable, Identifiable {
         HubIncomeReport(app: app, reportDate: reportDate, dataDate: nil, value: nil, display: nil, state: .missing)
     }
 
-    static func failed(app: HubIncomeApp) -> HubIncomeReport {
-        HubIncomeReport(app: app, reportDate: nil, dataDate: nil, value: nil, display: nil, state: .failed)
+    static func failed(app: HubIncomeApp, reportDate: String? = nil) -> HubIncomeReport {
+        HubIncomeReport(app: app, reportDate: reportDate, dataDate: nil, value: nil, display: nil, state: .failed)
+    }
+}
+
+struct HubIncomeDaySnapshot: Equatable, Sendable {
+    let day: String
+    let reports: [HubIncomeApp: HubIncomeReport]
+    let totalCents: Int64?
+    let isComplete: Bool
+
+    init(day: String, reports: [HubIncomeApp: HubIncomeReport]) {
+        self.day = day
+        var completeReports: [HubIncomeApp: HubIncomeReport] = [:]
+        for app in HubIncomeApp.allCases {
+            completeReports[app] = reports[app] ?? .missing(app: app, reportDate: day)
+        }
+        self.reports = completeReports
+
+        var total: Int64 = 0
+        for app in HubIncomeApp.allCases {
+            guard let report = completeReports[app],
+                  report.app == app,
+                  report.state == .reported,
+                  report.dataDate == day,
+                  let value = report.value,
+                  let cents = Self.cents(from: value) else {
+                totalCents = nil
+                isComplete = false
+                return
+            }
+            let (nextTotal, overflow) = total.addingReportingOverflow(cents)
+            guard !overflow else {
+                totalCents = nil
+                isComplete = false
+                return
+            }
+            total = nextTotal
+        }
+        totalCents = total
+        isComplete = true
+    }
+
+    private static func cents(from value: Decimal) -> Int64? {
+        let number = NSDecimalNumber(decimal: value)
+        guard number != NSDecimalNumber.notANumber, number.doubleValue.isFinite else { return nil }
+        var input = value
+        var scaled = Decimal()
+        let multiplyResult = NSDecimalMultiplyByPowerOf10(&scaled, &input, 2, .plain)
+        guard multiplyResult != .overflow && multiplyResult != .underflow else { return nil }
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &scaled, 0, .plain)
+        let cents = NSDecimalNumber(decimal: rounded)
+        guard cents.compare(NSDecimalNumber(value: Int64.min)) != .orderedAscending,
+              cents.compare(NSDecimalNumber(value: Int64.max)) != .orderedDescending else { return nil }
+        return cents.int64Value
     }
 }
 
@@ -96,9 +162,12 @@ enum HubIncomePayloadDecoder {
         let dataDate: String?
     }
 
-    static func decode(_ data: Data, for app: HubIncomeApp) throws -> HubIncomeReport {
+    static func decode(_ data: Data, for app: HubIncomeApp, requestedDay: String? = nil) throws -> HubIncomeReport {
         let payload = try JSONDecoder().decode(ReportPayload.self, from: data)
         guard payload.app == app.rawValue else { throw HubIncomeDecodeError.appMismatch }
+        if let requestedDay, payload.reportDate != requestedDay {
+            throw HubIncomeDecodeError.reportDateMismatch
+        }
         guard let card = payload.cards?.first(where: { $0.id == "proceeds" }) else {
             return .missing(app: app, reportDate: payload.reportDate)
         }
@@ -134,8 +203,10 @@ enum HubIncomePayloadDecoder {
 
 enum HubIncomeDecodeError: Error {
     case appMismatch
+    case reportDateMismatch
 }
 
+#if !HUB_INCOME_MODEL_ONLY
 private enum HubIncomeClientError: Error {
     case invalidOrigin
     case invalidResponse
@@ -182,6 +253,9 @@ final class HubIncomeClient: ObservableObject {
     @Published private(set) var isRefreshing = false
     @Published private(set) var connectionError: String?
     @Published private(set) var reports: [HubIncomeApp: HubIncomeReport] = [:]
+    @Published private(set) var dayReportsByDay: [String: [HubIncomeApp: HubIncomeReport]] = [:]
+    @Published private(set) var loadedDayRequests: Set<String> = []
+    @Published private(set) var refreshingDays: Set<String> = []
     @Published private(set) var isSyncingCategories = false
     @Published private(set) var categorySyncError: String?
     @Published private(set) var mobileSessionError: String?
@@ -191,6 +265,14 @@ final class HubIncomeClient: ObservableObject {
     private var redirectPolicy: HubRedirectPolicy?
     private var sessionVersion = 0
     private var bearerToken: String?
+    private var recordedIncomeAmounts: [String: Decimal] = [:]
+
+    private struct DayRefreshTask {
+        let id: UUID
+        let task: Task<[HubIncomeApp: HubIncomeReport], Never>
+    }
+
+    private var dayRefreshTasks: [String: DayRefreshTask] = [:]
 
     init() {
         do {
@@ -269,7 +351,8 @@ final class HubIncomeClient: ObservableObject {
                 }
                 let report = try HubIncomePayloadDecoder.decode(data, for: app)
                 reports[app] = report
-                _ = savingsLedger.record(report: report)
+                _ = recordReportedIncomeIfNeeded(report)
+                cacheLatestReport(report)
             } catch {
                 guard sessionVersion == version else { return }
                 if case HubIncomeClientError.httpStatus(401) = error {
@@ -282,30 +365,136 @@ final class HubIncomeClient: ObservableObject {
 
         var backfillFailed = false
         for day in savingsLedger.backfillDates() {
+            guard sessionVersion == version else { return }
+            let dayReports = await loadReports(for: day, using: activeSession, version: version)
+            guard sessionVersion == version else { return }
             for app in HubIncomeApp.allCases {
-                guard sessionVersion == version else { return }
-                do {
-                    let request = makeReportRequest(for: app, date: day)
-                    let (data, response) = try await perform(request, using: activeSession)
-                    guard sessionVersion == version else { return }
-                    if response.statusCode == 401 {
-                        expireAuthentication()
-                        return
-                    }
-                    guard (200..<300).contains(response.statusCode) else {
-                        backfillFailed = true
-                        continue
-                    }
-                    let report = try HubIncomePayloadDecoder.decode(data, for: app)
-                    _ = savingsLedger.record(report: report)
-                } catch {
-                    guard sessionVersion == version else { return }
-                    backfillFailed = true
-                }
+                let report = dayReports[app] ?? .failed(app: app, reportDate: day)
+                if report.state == .failed { backfillFailed = true }
             }
         }
         if backfillFailed { savingsLedger.noteRefreshFailure() }
         savingsLedger.refresh()
+    }
+
+    func daySnapshot(for day: String) -> HubIncomeDaySnapshot {
+        HubIncomeDaySnapshot(day: day, reports: dayReportsByDay[day] ?? [:])
+    }
+
+    func hasLoadedDay(_ day: String) -> Bool {
+        loadedDayRequests.contains(day)
+    }
+
+    func refresh(day: String) async {
+        guard Self.isValidReportDay(day), isAuthenticated, let activeSession = session else { return }
+        _ = await loadReports(for: day, using: activeSession, version: sessionVersion)
+    }
+
+    private func loadReports(
+        for day: String,
+        using activeSession: URLSession,
+        version: Int
+    ) async -> [HubIncomeApp: HubIncomeReport] {
+        if let existing = dayRefreshTasks[day] {
+            let result = await existing.task.value
+            if sessionVersion == version, isAuthenticated {
+                publishDayReports(result, for: day)
+            }
+            return result
+        }
+
+        let id = UUID()
+        refreshingDays.insert(day)
+        let task = Task<[HubIncomeApp: HubIncomeReport], Never> { @MainActor [weak self] in
+            guard let self else { return [HubIncomeApp: HubIncomeReport]() }
+            return await self.fetchReports(for: day, using: activeSession, version: version)
+        }
+        dayRefreshTasks[day] = DayRefreshTask(id: id, task: task)
+        let result = await task.value
+        if dayRefreshTasks[day]?.id == id {
+            dayRefreshTasks[day] = nil
+            refreshingDays.remove(day)
+        }
+        if sessionVersion == version, isAuthenticated {
+            publishDayReports(result, for: day)
+        }
+        return result
+    }
+
+    private func fetchReports(
+        for day: String,
+        using activeSession: URLSession,
+        version: Int
+    ) async -> [HubIncomeApp: HubIncomeReport] {
+        var result: [HubIncomeApp: HubIncomeReport] = [:]
+        for app in HubIncomeApp.allCases {
+            guard sessionVersion == version else { return result }
+            do {
+                let (data, response) = try await perform(makeReportRequest(for: app, date: day), using: activeSession)
+                guard sessionVersion == version else { return result }
+                if response.statusCode == 401 {
+                    expireAuthentication()
+                    return result
+                }
+                guard (200..<300).contains(response.statusCode) else {
+                    result[app] = .failed(app: app, reportDate: day)
+                    continue
+                }
+                result[app] = try HubIncomePayloadDecoder.decode(data, for: app, requestedDay: day)
+            } catch {
+                guard sessionVersion == version else { return result }
+                if case HubIncomeClientError.httpStatus(401) = error {
+                    expireAuthentication()
+                    return result
+                }
+                result[app] = .failed(app: app, reportDate: day)
+            }
+        }
+        return result
+    }
+
+    private func publishDayReports(_ reports: [HubIncomeApp: HubIncomeReport], for day: String) {
+        var cached = dayReportsByDay[day] ?? [:]
+        for app in HubIncomeApp.allCases {
+            let report = reports[app] ?? .failed(app: app, reportDate: day)
+            cached[app] = report
+            _ = recordReportedIncomeIfNeeded(report)
+        }
+        dayReportsByDay[day] = cached
+        loadedDayRequests.insert(day)
+    }
+
+    @discardableResult
+    private func recordReportedIncomeIfNeeded(_ report: HubIncomeReport) -> Bool {
+        guard report.state == .reported,
+              let dataDate = report.dataDate,
+              let value = report.value else { return false }
+        let key = "\(report.app.rawValue)|\(dataDate)"
+        if recordedIncomeAmounts[key] == value { return true }
+        guard IncomeSavingsLedger.shared.record(report: report) else { return false }
+        recordedIncomeAmounts[key] = value
+        return true
+    }
+
+    private func cacheLatestReport(_ report: HubIncomeReport) {
+        let cacheDay = report.state == .reported ? (report.dataDate ?? report.reportDate) : report.reportDate
+        guard let cacheDay, Self.isValidReportDay(cacheDay) else { return }
+        var cached = dayReportsByDay[cacheDay] ?? [:]
+        cached[report.app] = report
+        dayReportsByDay[cacheDay] = cached
+    }
+
+    private static func isValidReportDay(_ day: String) -> Bool {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        guard let timeZone = TimeZone(identifier: "Asia/Shanghai") else { return false }
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.isLenient = false
+        guard let date = formatter.date(from: day), formatter.string(from: date) == day else { return false }
+        let today = formatter.string(from: Date())
+        return day <= today
     }
 
     func logout() async {
@@ -388,6 +577,12 @@ final class HubIncomeClient: ObservableObject {
 
     private func clearSession() {
         sessionVersion += 1
+        for request in dayRefreshTasks.values { request.task.cancel() }
+        dayRefreshTasks.removeAll()
+        loadedDayRequests.removeAll()
+        refreshingDays.removeAll()
+        dayReportsByDay.removeAll()
+        recordedIncomeAmounts.removeAll()
         for cookie in cookieStorage?.cookies(for: Self.origin) ?? [] {
             cookieStorage?.deleteCookie(cookie)
         }
@@ -464,3 +659,4 @@ final class HubIncomeClient: ObservableObject {
         return "暂时无法连接 工作台，请稍后重试。"
     }
 }
+#endif

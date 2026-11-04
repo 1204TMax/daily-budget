@@ -424,6 +424,8 @@ public final class QianjiCategoryCatalog: ObservableObject {
         books.first(where: { $0.id == selectedBookID })?.name
     }
 
+    var allCategoryRecords: [QianjiCategoryRecord] { index?.allCategories ?? [] }
+
     private static let cacheKey = "qianji.categoryCatalog.cache.v1"
     private let defaults: UserDefaults
     private var snapshot: QianjiCategorySnapshot?
