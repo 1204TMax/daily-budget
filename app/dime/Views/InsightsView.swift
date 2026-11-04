@@ -15,7 +15,7 @@ struct InsightsView: View {
     @FetchRequest(sortDescriptors: []) private var transactions: FetchedResults<Transaction>
 
     @State private var showTimeMenu = false
-    @AppStorage("chartTimeFrame", store: UserDefaults(suiteName: "com.example.personalbudget")) var chartType = 1
+    @AppStorage("chartTimeFrame", store: UserDefaults.standard) var chartType = 1
 
     private var didSave = NotificationCenter.default.publisher(for: .NSManagedObjectContextDidSave)
     @State private var refreshID = UUID()
@@ -127,12 +127,12 @@ struct HorizontalPieChartView: View {
     @FetchRequest private var allCategories: FetchedResults<Category>
     @FetchRequest private var transactions: FetchedResults<Transaction>
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
 
-    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
+    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
 
     var income: Bool
     var date: Date
@@ -350,7 +350,7 @@ struct HorizontalPieChartView: View {
 
         var calendar = Calendar(identifier: .gregorian)
 
-        calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+        calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
         calendar.minimumDaysInFirstWeek = 4
 
         switch type {
@@ -408,7 +408,7 @@ struct FilteredCategoryInsightsView: View {
 
             var calendar = Calendar(identifier: .gregorian)
 
-            calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+            calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
             calendar.minimumDaysInFirstWeek = 4
 
             switch type {
@@ -454,15 +454,15 @@ struct FilteredCategoryInsightsView: View {
 struct FilteredDateInsightsView: View {
     @FetchRequest private var transactions: FetchedResults<Transaction>
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
 
-    @AppStorage("swapTimeLabel", store: UserDefaults(suiteName: "com.example.personalbudget")) var swapTimeLabel: Bool = false
-    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
+    @AppStorage("swapTimeLabel", store: UserDefaults.standard) var swapTimeLabel: Bool = false
+    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
     
-    @AppStorage("showExpenseOrIncomeSign", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("showExpenseOrIncomeSign", store: UserDefaults.standard)
     var showExpenseOrIncomeSign: Bool = true
 
 
@@ -523,7 +523,7 @@ struct FilteredInsightsView: View {
 
         var calendar = Calendar(identifier: .gregorian)
 
-        calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+        calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
         calendar.minimumDaysInFirstWeek = 4
 
         if type == 1 {
@@ -574,7 +574,7 @@ struct SingleGraphView: View {
     @Binding var categoryFilterMode: Bool
     @Binding var selectedDate: Date?
 
-    @AppStorage("incomeTracking", store: UserDefaults(suiteName: "com.example.personalbudget")) var incomeTracking: Bool = true
+    @AppStorage("incomeTracking", store: UserDefaults.standard) var incomeTracking: Bool = true
     let language = Locale.current.languageCode
 
     var selectedDateString: String {
@@ -600,10 +600,10 @@ struct SingleGraphView: View {
     @State var selectedDateAmount: Double = 0
 
     var currencySymbol: String
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var showCents: Bool
 
-    @AppStorage("firstDayOfMonth", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstDayOfMonth: Int = 1
+    @AppStorage("firstDayOfMonth", store: UserDefaults.standard) var firstDayOfMonth: Int = 1
 
     var dateString: String {
         let dateFormatter = DateFormatter()
@@ -923,12 +923,12 @@ struct WeekGraphView: View {
         SortDescriptor(\.day)
     ]) private var transactions: FetchedResults<Transaction>
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
 
-    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
+    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
 
     @State var categoryFilterMode = false
     @State var categoryFilter: Category?
@@ -937,7 +937,7 @@ struct WeekGraphView: View {
 
     var startOfCurrentWeek: Date {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")?.integer(forKey: "firstWeekday") ?? 0
+        calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
         calendar.minimumDaysInFirstWeek = 4
 
         let dateComponents = calendar.dateComponents([.weekOfYear, .yearForWeekOfYear], from: Date.now)
@@ -951,7 +951,7 @@ struct WeekGraphView: View {
             return Date.now
         } else {
             var calendar = Calendar(identifier: .gregorian)
-            calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")?.integer(forKey: "firstWeekday") ?? 0
+            calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
             calendar.minimumDaysInFirstWeek = 4
 
             if let date = transactions[0].day {
@@ -998,8 +998,8 @@ struct WeekGraphView: View {
     @State var chosenCategoryName = ""
     @State var chosenCategoryAmount = 0.0
 
-    @AppStorage("insightsViewIncomeFiltering", store: UserDefaults(suiteName: "com.example.personalbudget")) var income: Bool = true
-    @AppStorage("incomeTracking", store: UserDefaults(suiteName: "com.example.personalbudget")) var incomeTracking: Bool = true
+    @AppStorage("insightsViewIncomeFiltering", store: UserDefaults.standard) var income: Bool = true
+    @AppStorage("incomeTracking", store: UserDefaults.standard) var incomeTracking: Bool = true
 
 //    @Environment(\.dynamicTypeMultiplier) var multiplier
 
@@ -1167,7 +1167,7 @@ struct AverageLineView: View {
     var getMax: Int
     var average: Double
 
-//    @AppStorage("animated", store: UserDefaults(suiteName: "com.example.personalbudget")) var animated: Bool = true
+//    @AppStorage("animated", store: UserDefaults.standard) var animated: Bool = true
 //    @State var showLine: Bool = false
 //    @State var offset: CGFloat
 
@@ -1347,14 +1347,14 @@ struct MonthGraphView: View {
         SortDescriptor(\.day)
     ]) private var transactions: FetchedResults<Transaction>
 
-    @AppStorage("firstDayOfMonth", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstDayOfMonth: Int = 1
+    @AppStorage("firstDayOfMonth", store: UserDefaults.standard) var firstDayOfMonth: Int = 1
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
 
-    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
+    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
 
     @State var categoryFilterMode = false
     @State var categoryFilter: Category?
@@ -1419,8 +1419,8 @@ struct MonthGraphView: View {
     @State var chosenCategoryName = ""
     @State var chosenCategoryAmount = 0.0
 
-    @AppStorage("insightsViewIncomeFiltering", store: UserDefaults(suiteName: "com.example.personalbudget")) var income: Bool = true
-    @AppStorage("incomeTracking", store: UserDefaults(suiteName: "com.example.personalbudget")) var incomeTracking: Bool = true
+    @AppStorage("insightsViewIncomeFiltering", store: UserDefaults.standard) var income: Bool = true
+    @AppStorage("incomeTracking", store: UserDefaults.standard) var incomeTracking: Bool = true
 
 //    @Environment(\.dynamicTypeMultiplier) var multiplier
 
@@ -1605,7 +1605,7 @@ struct MonthGraphView: View {
 }
 
 struct SingleMonthBarGraphView: View {
-    @AppStorage("firstDayOfMonth", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstDayOfMonth: Int = 1
+    @AppStorage("firstDayOfMonth", store: UserDefaults.standard) var firstDayOfMonth: Int = 1
 
     @Binding var selectedDate: Date?
     @Binding var categoryFilterMode: Bool
@@ -1730,12 +1730,12 @@ struct YearGraphView: View {
         SortDescriptor(\.day)
     ]) private var transactions: FetchedResults<Transaction>
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
 
-    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
+    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
 
     @State var categoryFilterMode = false
     @State var categoryFilter: Category?
@@ -1798,8 +1798,8 @@ struct YearGraphView: View {
     @State var chosenCategoryName = ""
     @State var chosenCategoryAmount = 0.0
 
-    @AppStorage("insightsViewIncomeFiltering", store: UserDefaults(suiteName: "com.example.personalbudget")) var income: Bool = true
-    @AppStorage("incomeTracking", store: UserDefaults(suiteName: "com.example.personalbudget")) var incomeTracking: Bool = true
+    @AppStorage("insightsViewIncomeFiltering", store: UserDefaults.standard) var income: Bool = true
+    @AppStorage("incomeTracking", store: UserDefaults.standard) var incomeTracking: Bool = true
 //
 //    @Environment(\.dynamicTypeMultiplier) var multiplier
 
@@ -2114,9 +2114,9 @@ struct ChartTimePickerView: View {
     @State var timeframe = ChartTimeFrame.week
     @Binding var showMenu: Bool
 
-    @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget")) var colourScheme: Int = 0
+    @AppStorage("colourScheme", store: UserDefaults.standard) var colourScheme: Int = 0
 
-    @AppStorage("chartTimeFrame", store: UserDefaults(suiteName: "com.example.personalbudget")) var chartType = 1
+    @AppStorage("chartTimeFrame", store: UserDefaults.standard) var chartType = 1
 
     @Environment(\.colorScheme) var systemColorScheme
 
@@ -2191,7 +2191,7 @@ struct ChartTimePickerView: View {
 struct AnimatedBarGraph: View {
     var index: Int
 
-    @AppStorage("animated", store: UserDefaults(suiteName: "com.example.personalbudget")) var animated: Bool = true
+    @AppStorage("animated", store: UserDefaults.standard) var animated: Bool = true
     @State var showBar: Bool = false
 
     var body: some View {
@@ -2217,7 +2217,7 @@ struct AnimatedBarGraph: View {
 }
 
 struct AnimatedHorizontalBarGraph: View {
-    @AppStorage("animated", store: UserDefaults(suiteName: "com.example.personalbudget")) var animated: Bool = true
+    @AppStorage("animated", store: UserDefaults.standard) var animated: Bool = true
     var category: PowerCategory
     var index: Int
 

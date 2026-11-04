@@ -18,7 +18,7 @@ struct SingleDayPhotoView: View {
     let swapTimeLabel: Bool
     let future: Bool
 
-    @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget")) var colourScheme: Int = 0
+    @AppStorage("colourScheme", store: UserDefaults.standard) var colourScheme: Int = 0
 
     @Environment(\.colorScheme) var systemColorScheme
 

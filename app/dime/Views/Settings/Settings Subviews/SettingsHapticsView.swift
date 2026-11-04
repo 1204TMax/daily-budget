@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 
 struct SettingsHapticsView: View {
-    @AppStorage("haptics", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("haptics", store: UserDefaults.standard)
     var hapticType: Int = 1
     @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
 

@@ -25,8 +25,8 @@ struct CustomTabBar: View {
 
     var launchAdd: Bool
 
-    @AppStorage("confetti", store: UserDefaults(suiteName: "com.example.personalbudget")) var confetti: Bool = false
-    @AppStorage("firstTransactionViewLaunch", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstLaunch: Bool = true
+    @AppStorage("confetti", store: UserDefaults.standard) var confetti: Bool = false
+    @AppStorage("firstTransactionViewLaunch", store: UserDefaults.standard) var firstLaunch: Bool = true
 
     @State var animate = false
 

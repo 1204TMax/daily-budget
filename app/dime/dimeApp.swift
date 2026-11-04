@@ -27,6 +27,10 @@ struct dimeApp: App {
     }
 
     init() {
+        UserDefaults.standard.register(defaults: [
+            "firstWeekday": 1,
+            "firstDayOfMonth": 1
+        ])
         let dataController = DataController.shared
 //        let dataController = DataController()
 

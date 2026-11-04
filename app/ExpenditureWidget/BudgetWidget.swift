@@ -382,12 +382,12 @@ struct BudgetWidgetEntryView: View {
 }
 
 struct WidgetBudgetDollarView: View {
-    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
+    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
 
     var amount: Double
     var red: Bool
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }

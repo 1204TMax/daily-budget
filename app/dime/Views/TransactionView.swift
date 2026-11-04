@@ -26,7 +26,7 @@ struct TransactionView: View {
         UIAccessibility.isBoldTextEnabled
     }
 
-    @AppStorage("topEdge", store: UserDefaults(suiteName: "com.example.personalbudget")) var topEdge:
+    @AppStorage("topEdge", store: UserDefaults.standard) var topEdge:
     Double = 20
 
     @State private var note = ""
@@ -48,7 +48,7 @@ struct TransactionView: View {
     @State var showCategoryPicker = false
     @State var showCategorySheet = false
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
@@ -71,7 +71,7 @@ struct TransactionView: View {
     @ObservedObject var keyboardHeightHelper = KeyboardHeightHelper()
 
     @AppStorage(
-        "firstTransactionViewLaunch", store: UserDefaults(suiteName: "com.example.personalbudget"))
+        "firstTransactionViewLaunch", store: UserDefaults.standard)
     var firstLaunch: Bool = true
 
     // edit mode
@@ -82,7 +82,7 @@ struct TransactionView: View {
     @State var toDelete: Transaction?
     @State var deleteMode = false
 
-    @AppStorage("bottomEdge", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("bottomEdge", store: UserDefaults.standard)
     var bottomEdge: Double = 15
 
     @State private var offset: CGFloat = 0
@@ -140,7 +140,7 @@ struct TransactionView: View {
         }
     }
 
-    @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("colourScheme", store: UserDefaults.standard)
     var colourScheme: Int = 0
 
     @Environment(\.colorScheme) var systemColorScheme
@@ -170,7 +170,7 @@ struct TransactionView: View {
     @State var textFieldFocused: Bool = false
 
     @AppStorage(
-        "showTransactionRecommendations", store: UserDefaults(suiteName: "com.example.personalbudget"))
+        "showTransactionRecommendations", store: UserDefaults.standard)
     var showRecommendations: Bool = false
 
     var suggestedTransactions: [Transaction] {
@@ -220,7 +220,7 @@ struct TransactionView: View {
     }
 
     @State private var price: Double = 0
-    @AppStorage("numberEntryType", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("numberEntryType", store: UserDefaults.standard)
     var numberEntryType: Int = 1
     @State var isEditingDecimal = false
     @State var decimalValuesAssigned: AssignedDecimal = .none
@@ -1485,7 +1485,7 @@ struct RecurringPickerView: View {
     let stringArray = ["none", "daily", "weekly", "monthly"]
     let stringArray2 = ["", "days", "weeks", "months"]
 
-    @AppStorage("bottomEdge", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("bottomEdge", store: UserDefaults.standard)
     var bottomEdge: Double = 15
 
     @State private var offset: CGFloat = 0
@@ -1493,7 +1493,7 @@ struct RecurringPickerView: View {
     @State var holdingType = 0
     @State var holdingCoefficient = 0
 
-    @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("colourScheme", store: UserDefaults.standard)
     var colourScheme: Int = 0
 
     @Environment(\.colorScheme) var systemColorScheme

@@ -92,8 +92,8 @@
 //
 //    let entry: TemplateTransactionWidgetProvider.Entry
 //
-//    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
-//    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+//    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
+//    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
 //    var currencySymbol: String {
 //        return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
 //    }

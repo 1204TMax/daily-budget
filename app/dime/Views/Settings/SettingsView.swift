@@ -17,7 +17,7 @@ import WidgetKit
 struct SettingsView: View {
   @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
-  @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("colourScheme", store: UserDefaults.standard)
   var colourScheme: Int = 0
   var colourSchemeString: String {
     if colourScheme == 1 {
@@ -29,7 +29,7 @@ struct SettingsView: View {
     }
   }
 
-  @AppStorage("activeIcon", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("activeIcon", store: UserDefaults.standard)
   var activeIcon: String = "AppIcon"
   var appIconString: String {
     if activeIcon == "AppIcon1" {
@@ -43,7 +43,7 @@ struct SettingsView: View {
     }
   }
 
-  @AppStorage("firstWeekday", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("firstWeekday", store: UserDefaults.standard)
   var firstWeekday: Int = 1
   var firstWeekdayString: String {
     if firstWeekday == 1 {
@@ -53,9 +53,9 @@ struct SettingsView: View {
     }
   }
 
-  @AppStorage("showNotifications", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("showNotifications", store: UserDefaults.standard)
   var showNotifications: Bool = false
-  @AppStorage("notificationOption", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("notificationOption", store: UserDefaults.standard)
   var option: Int = 1
   var notificationString: String {
     if showNotifications {
@@ -79,7 +79,7 @@ struct SettingsView: View {
   let featureRequestEmail = SupportEmail(
     toAddress: "rafasohhh@gmail.com", subject: "Feature Request")
 
-  @AppStorage("numberEntryType", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("numberEntryType", store: UserDefaults.standard)
   var numberEntryType: Int = 2
 
   var numberEntryString: String {
@@ -90,23 +90,23 @@ struct SettingsView: View {
     }
   }
 
-  @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("showCents", store: UserDefaults.standard)
   var showCents: Bool = true
 
-  @AppStorage("animated", store: UserDefaults(suiteName: "com.example.personalbudget")) var animated:
+  @AppStorage("animated", store: UserDefaults.standard) var animated:
     Bool = true
 
-  @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency:
+  @AppStorage("currency", store: UserDefaults.standard) var currency:
     String = (Locale.current.currencyCode ?? "CNY")
 
-  @AppStorage("incomeTracking", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("incomeTracking", store: UserDefaults.standard)
   var incomeTracking: Bool = true
     
-  @AppStorage("showExpenseOrIncomeSign", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("showExpenseOrIncomeSign", store: UserDefaults.standard)
   var showExpenseOrIncomeSign: Bool = true
 
   @AppStorage(
-    "showUpcomingTransactions", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    "showUpcomingTransactions", store: UserDefaults.standard)
   var showUpcoming: Bool = true
 
   var upcomingString: String {
@@ -117,7 +117,7 @@ struct SettingsView: View {
     }
   }
 
-    @AppStorage("haptics", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("haptics", store: UserDefaults.standard)
     var hapticType: Int = 1
 
     var hapticString: String {
@@ -209,9 +209,9 @@ struct SettingsView: View {
                   incomeTracking.toggle()
 
                   if !incomeTracking {
-                    UserDefaults(suiteName: "com.example.personalbudget")!.set(
+                    UserDefaults.standard.set(
                       false, forKey: "insightsViewIncomeFiltering")
-                    UserDefaults(suiteName: "com.example.personalbudget")!.set(
+                    UserDefaults.standard.set(
                       3, forKey: "logInsightsType")
                   }
                 })
@@ -594,7 +594,7 @@ struct TipJarAlert: View {
 
   @State private var offset: CGFloat = 0
 
-  @AppStorage("bottomEdge", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("bottomEdge", store: UserDefaults.standard)
   var bottomEdge: Double = 15
 
   @State var opacity = 0.0

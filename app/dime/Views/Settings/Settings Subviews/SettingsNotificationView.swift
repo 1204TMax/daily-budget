@@ -11,9 +11,9 @@ import SwiftUI
 struct SettingsNotificationsView: View {
   @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
 
-  @AppStorage("showNotifications", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("showNotifications", store: UserDefaults.standard)
   var showNotifications: Bool = false
-  @AppStorage("notificationsEnabled", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("notificationsEnabled", store: UserDefaults.standard)
   var notificationsEnabled: Bool = true
   @State var option = 1
   @State var customTime = Date.now
@@ -190,15 +190,15 @@ struct SettingsNotificationsView: View {
         .padding(.horizontal, 15)
         .background(Color.SettingsBackground, in: RoundedRectangle(cornerRadius: 9))
         .onChange(of: option) { newValue in
-          UserDefaults(suiteName: "com.example.personalbudget")!.set(
+          UserDefaults.standard.set(
             option, forKey: "notificationOption")
 
           if newValue == 3 {
             let components = Calendar.current.dateComponents([.hour, .minute], from: customTime)
 
-            UserDefaults(suiteName: "com.example.personalbudget")!.set(
+            UserDefaults.standard.set(
               components.hour!, forKey: "customHour")
-            UserDefaults(suiteName: "com.example.personalbudget")!.set(
+            UserDefaults.standard.set(
               components.minute!, forKey: "customMinute")
           }
 
@@ -207,28 +207,28 @@ struct SettingsNotificationsView: View {
         .onChange(of: customTime) { _ in
           let components = Calendar.current.dateComponents([.hour, .minute], from: customTime)
 
-          UserDefaults(suiteName: "com.example.personalbudget")!.set(
+          UserDefaults.standard.set(
             components.hour!, forKey: "customHour")
-          UserDefaults(suiteName: "com.example.personalbudget")!.set(
+          UserDefaults.standard.set(
             components.minute!, forKey: "customMinute")
 
           newNotification()
         }
         .onAppear {
-          if UserDefaults(suiteName: "com.example.personalbudget")!.object(
+          if UserDefaults.standard.object(
             forKey: "notificationOption") != nil {
-            option = UserDefaults(suiteName: "com.example.personalbudget")!.integer(
+            option = UserDefaults.standard.integer(
               forKey: "notificationOption")
           }
 
-          if UserDefaults(suiteName: "com.example.personalbudget")!.object(forKey: "customHour")
+          if UserDefaults.standard.object(forKey: "customHour")
             != nil
-            && UserDefaults(suiteName: "com.example.personalbudget")!.object(forKey: "customMinute")
+            && UserDefaults.standard.object(forKey: "customMinute")
               != nil {
             var components = DateComponents()
-            components.hour = UserDefaults(suiteName: "com.example.personalbudget")!.integer(
+            components.hour = UserDefaults.standard.integer(
               forKey: "customHour")
-            components.minute = UserDefaults(suiteName: "com.example.personalbudget")!.integer(
+            components.minute = UserDefaults.standard.integer(
               forKey: "customMinute")
             customTime = Calendar.current.date(from: components)!
           }
@@ -251,9 +251,9 @@ func newNotification() {
   var components = DateComponents()
   var option = 1
 
-  if UserDefaults(suiteName: "com.example.personalbudget")!.object(forKey: "notificationOption")
+  if UserDefaults.standard.object(forKey: "notificationOption")
     != nil {
-    option = UserDefaults(suiteName: "com.example.personalbudget")!.integer(
+    option = UserDefaults.standard.integer(
       forKey: "notificationOption")
   }
 
@@ -264,11 +264,11 @@ func newNotification() {
     components.hour = 20
     components.minute = 0
   } else {
-    if UserDefaults(suiteName: "com.example.personalbudget")!.object(forKey: "customHour") != nil,
-      UserDefaults(suiteName: "com.example.personalbudget")!.object(forKey: "customMinute") != nil {
-      components.hour = UserDefaults(suiteName: "com.example.personalbudget")!.integer(
+    if UserDefaults.standard.object(forKey: "customHour") != nil,
+      UserDefaults.standard.object(forKey: "customMinute") != nil {
+      components.hour = UserDefaults.standard.integer(
         forKey: "customHour")
-      components.minute = UserDefaults(suiteName: "com.example.personalbudget")!.integer(
+      components.minute = UserDefaults.standard.integer(
         forKey: "customMinute")
     } else {
       components.hour = 8

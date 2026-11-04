@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 
 struct SettingsAppearanceView: View {
-  @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("colourScheme", store: UserDefaults.standard)
   var colourScheme: Int = 0
   @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
 

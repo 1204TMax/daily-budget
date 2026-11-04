@@ -93,11 +93,11 @@ class DataController: ObservableObject {
 
     var addedTransaction: Bool {
         get {
-            UserDefaults(suiteName: "com.example.personalbudget")!.bool(forKey: "newTransactionAdded")
+            UserDefaults.standard.bool(forKey: "newTransactionAdded")
         }
 
         set {
-            UserDefaults(suiteName: "com.example.personalbudget")!.set(newValue, forKey: "newTransactionAdded")
+            UserDefaults.standard.set(newValue, forKey: "newTransactionAdded")
         }
     }
 
@@ -322,7 +322,7 @@ class DataController: ObservableObject {
 
         var calendar = Calendar(identifier: .gregorian)
 
-        calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+        calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
         calendar.minimumDaysInFirstWeek = 4
 
         switch type {
@@ -645,7 +645,7 @@ class DataController: ObservableObject {
 
         var calendar = Calendar(identifier: .gregorian)
 
-        calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+        calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
         calendar.minimumDaysInFirstWeek = 4
 
         let dateCapPredicate = NSPredicate(format: "%K <= %@", #keyPath(Transaction.date), Date.now as CVarArg)
@@ -693,7 +693,7 @@ class DataController: ObservableObject {
                 let thisWeek = calendar.date(from: dateComponents)!
                 startPredicate = NSPredicate(format: "%K >= %@", #keyPath(Transaction.date), thisWeek as CVarArg)
             } else if type == 3 {
-                let startOfMonth = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstDayOfMonth")
+                let startOfMonth = UserDefaults.standard.integer(forKey: "firstDayOfMonth")
 
                 let thisMonth = getStartOfMonth(startDay: startOfMonth)
                 startPredicate = NSPredicate(format: "%K >= %@", #keyPath(Transaction.date), thisMonth as CVarArg)
@@ -1197,7 +1197,7 @@ class DataController: ObservableObject {
             // calendar initialization
             var calendar = Calendar(identifier: .gregorian)
 
-            calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+            calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
             calendar.minimumDaysInFirstWeek = 4
 
             var dictionary = [Date: Double]()
@@ -1371,7 +1371,7 @@ class DataController: ObservableObject {
 
         var calendar = Calendar(identifier: .gregorian)
 
-        calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+        calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
         calendar.minimumDaysInFirstWeek = 4
 
         let startPredicate = NSPredicate(format: "%K >= %@", #keyPath(Transaction.date), date as CVarArg)
@@ -1502,7 +1502,7 @@ class DataController: ObservableObject {
 
         var calendar = Calendar(identifier: .gregorian)
 
-        calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+        calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
         calendar.minimumDaysInFirstWeek = 4
 
         let endPredicate = NSPredicate(format: "%K < %@", #keyPath(Transaction.date), Date.now as CVarArg)
@@ -1523,7 +1523,7 @@ class DataController: ObservableObject {
 
             startPredicate = NSPredicate(format: "%K >= %@", #keyPath(Transaction.date), startDate as CVarArg)
         case .month:
-            let startOfMonth = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstDayOfMonth")
+            let startOfMonth = UserDefaults.standard.integer(forKey: "firstDayOfMonth")
 
             startDate = getStartOfMonth(startDay: startOfMonth)
 
@@ -1551,7 +1551,7 @@ class DataController: ObservableObject {
 
         var calendar = Calendar(identifier: .gregorian)
 
-        calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+        calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
         calendar.minimumDaysInFirstWeek = 4
 
         switch type {

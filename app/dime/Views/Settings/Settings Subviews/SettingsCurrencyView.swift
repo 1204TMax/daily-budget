@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 
 struct SettingsCurrencyView: View {
-  @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("currency", store: UserDefaults.standard)
   var currencyCode: String = (Locale.current.currencyCode ?? "CNY")
   @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
   @Environment(\.dynamicTypeSize) var dynamicTypeSize

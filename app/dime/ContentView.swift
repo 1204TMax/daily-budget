@@ -11,34 +11,34 @@ struct ContentView: View {
     @EnvironmentObject var appLockVM: AppLockViewModel
     @EnvironmentObject var dataController: DataController
 
-    @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget")) var colourScheme: Int = 0
+    @AppStorage("colourScheme", store: UserDefaults.standard) var colourScheme: Int = 0
     @Environment(\.scenePhase) var scenePhase
-    @AppStorage("showNotifications", store: UserDefaults(suiteName: "com.example.personalbudget")) var showNotifications: Bool = false
-    @AppStorage("notificationsEnabled", store: UserDefaults(suiteName: "com.example.personalbudget")) var notificationsEnabled: Bool = true
+    @AppStorage("showNotifications", store: UserDefaults.standard) var showNotifications: Bool = false
+    @AppStorage("notificationsEnabled", store: UserDefaults.standard) var notificationsEnabled: Bool = true
 
-    @AppStorage("firstLaunch", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstLaunch: Bool = true
+    @AppStorage("firstLaunch", store: UserDefaults.standard) var firstLaunch: Bool = true
 
     // adds category orders
-    @AppStorage("dataMigration1", store: UserDefaults(suiteName: "com.example.personalbudget")) var dataMigration1: Bool = true
+    @AppStorage("dataMigration1", store: UserDefaults.standard) var dataMigration1: Bool = true
 
     // converts category colors to hex codes
-    @AppStorage("dataMigration2", store: UserDefaults(suiteName: "com.example.personalbudget")) var dataMigration2: Bool = true
+    @AppStorage("dataMigration2", store: UserDefaults.standard) var dataMigration2: Bool = true
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
 
     @State var showIntro: Bool = false
     @State var showUpdate: Bool = false
 
     var center = UNUserNotificationCenter.current()
 
-    @AppStorage("topEdge", store: UserDefaults(suiteName: "com.example.personalbudget")) var savedTopEdge: Double = 30
-    @AppStorage("bottomEdge", store: UserDefaults(suiteName: "com.example.personalbudget")) var savedBottomEdge: Double = 15
+    @AppStorage("topEdge", store: UserDefaults.standard) var savedTopEdge: Double = 30
+    @AppStorage("bottomEdge", store: UserDefaults.standard) var savedBottomEdge: Double = 15
 
     // updateSheetShowing
 
-    @AppStorage("previousVersion", store: UserDefaults(suiteName: "com.example.personalbudget")) var previousVersionString: String = "Version \(UIApplication.appVersion ?? "") (\(UIApplication.buildNumber ?? ""))"
+    @AppStorage("previousVersion", store: UserDefaults.standard) var previousVersionString: String = "Version \(UIApplication.appVersion ?? "") (\(UIApplication.buildNumber ?? ""))"
 
-    @AppStorage("showUpdateSheet", store: UserDefaults(suiteName: "com.example.personalbudget")) var showUpdateSheet: Bool = true
+    @AppStorage("showUpdateSheet", store: UserDefaults.standard) var showUpdateSheet: Bool = true
 
     var body: some View {
         GeometryReader { proxy in
@@ -71,7 +71,7 @@ struct ContentView: View {
             Text(dataController.saveError ?? "请稍后重试。")
         }
         .onAppear {
-//            UserDefaults(suiteName: "com.example.personalbudget")!.set(false, forKey: "newTransactionAdded")
+//            UserDefaults.standard.set(false, forKey: "newTransactionAdded")
 //            WidgetCenter.shared.reloadTimelines(ofKind: "TemplateTransactions")
 
             if appLockVM.isAppLockEnabled {
@@ -79,7 +79,7 @@ struct ContentView: View {
             }
 
             let defaults =
-                UserDefaults(suiteName: "com.example.personalbudget") ?? UserDefaults.standard
+                UserDefaults.standard
 
             if defaults.object(forKey: "firstDayOfMonth") == nil {
                 defaults.set(1, forKey: "firstDayOfMonth")

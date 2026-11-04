@@ -17,11 +17,11 @@ struct TemplateTransactionView: View {
     @EnvironmentObject var dataController: DataController
     @Environment(\.dismiss) var dismiss
 
-    @AppStorage("numberEntryType", store: UserDefaults(suiteName: "com.example.personalbudget")) var numberEntryType: Int = 1
+    @AppStorage("numberEntryType", store: UserDefaults.standard) var numberEntryType: Int = 1
 
     @Environment(\.colorScheme) var colorScheme
 
-    @AppStorage("topEdge", store: UserDefaults(suiteName: "com.example.personalbudget")) var topEdge: Double = 30
+    @AppStorage("topEdge", store: UserDefaults.standard) var topEdge: Double = 30
 
     @State private var note = ""
     @State var category: Category?
@@ -72,7 +72,7 @@ struct TemplateTransactionView: View {
     @State var showCategoryPicker = false
     @State var showCategorySheet = false
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
@@ -86,7 +86,7 @@ struct TemplateTransactionView: View {
 
     @ObservedObject var keyboardHeightHelper = KeyboardHeightHelper()
 
-    @AppStorage("firstTransactionViewLaunch", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstLaunch: Bool = true
+    @AppStorage("firstTransactionViewLaunch", store: UserDefaults.standard) var firstLaunch: Bool = true
 
     // edit mode
     let toEdit: TemplateTransaction?
@@ -96,7 +96,7 @@ struct TemplateTransactionView: View {
     @State var toDelete: TemplateTransaction?
     @State var deleteMode = false
 
-    @AppStorage("bottomEdge", store: UserDefaults(suiteName: "com.example.personalbudget")) var bottomEdge: Double = 15
+    @AppStorage("bottomEdge", store: UserDefaults.standard) var bottomEdge: Double = 15
 
     @State private var offset: CGFloat = 0
 
@@ -143,7 +143,7 @@ struct TemplateTransactionView: View {
         }
     }
 
-    @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget")) var colourScheme: Int = 0
+    @AppStorage("colourScheme", store: UserDefaults.standard) var colourScheme: Int = 0
 
     @Environment(\.colorScheme) var systemColorScheme
 
@@ -949,9 +949,9 @@ struct SettingsQuickAddWidgetView: View {
 }
 
 struct SettingsQuickAddWidgetDraggingView: View {
-    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
+    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
 
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!

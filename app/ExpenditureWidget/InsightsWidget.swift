@@ -70,7 +70,7 @@ struct InsightsProvider: IntentTimelineProvider {
             // calendar initialization
             var calendar = Calendar(identifier: .gregorian)
 
-            calendar.firstWeekday = UserDefaults(suiteName: "com.example.personalbudget")!.integer(forKey: "firstWeekday")
+            calendar.firstWeekday = UserDefaults.standard.integer(forKey: "firstWeekday")
             calendar.minimumDaysInFirstWeek = 4
 
             var dictionary = [Date: Double]()
@@ -300,13 +300,13 @@ struct InsightsWidgetEntryView: View {
     let monthNumberArray = [1, 4, 7, 10]
     let monthNames: [Int: String] = [1: "Jan", 4: "Apr", 7: "Jul", 10: "Oct"]
 
-    @AppStorage("firstDayOfMonth", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstDayOfMonth: Int = 1
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("firstDayOfMonth", store: UserDefaults.standard) var firstDayOfMonth: Int = 1
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
 
-    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
+    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
 
     var dollarText: String {
         if entry.amount < 10000 && showCents {

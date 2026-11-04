@@ -29,8 +29,8 @@ struct InstructionHeadings {
 struct BrandNewBudgetView: View {
     @FetchRequest private var categories: FetchedResults<Category>
 
-    @AppStorage("firstWeekday", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstWeekday: Int = 1
-    @AppStorage("firstDayOfMonth", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstDayOfMonth: Int = 1
+    @AppStorage("firstWeekday", store: UserDefaults.standard) var firstWeekday: Int = 1
+    @AppStorage("firstDayOfMonth", store: UserDefaults.standard) var firstDayOfMonth: Int = 1
 
     @Environment(\.managedObjectContext) var moc
     @EnvironmentObject var dataController: DataController
@@ -85,7 +85,7 @@ struct BrandNewBudgetView: View {
 //        return (amount as NSString).doubleValue
 //    }
 
-    @AppStorage("numberEntryType", store: UserDefaults(suiteName: "com.example.personalbudget")) var numberEntryType: Int = 1
+    @AppStorage("numberEntryType", store: UserDefaults.standard) var numberEntryType: Int = 1
 
     @State private var price: Double = 0
     @State private var category: Category?
@@ -93,7 +93,7 @@ struct BrandNewBudgetView: View {
     @State var decimalValuesAssigned: AssignedDecimal = .none
     @State private var priceString: String = "0"
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }

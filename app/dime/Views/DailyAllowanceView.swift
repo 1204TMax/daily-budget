@@ -7,9 +7,9 @@ import WidgetKit
 struct DailyAllowanceView: View {
     @FetchRequest(sortDescriptors: [NSSortDescriptor(keyPath: \Transaction.date, ascending: false)])
     private var transactions: FetchedResults<Transaction>
-    @AppStorage("dailyMonthlyBudgetCents", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("dailyMonthlyBudgetCents", store: UserDefaults.standard)
     private var monthlyBudgetCents: Int = 0
-    @AppStorage("dailyExcludedCategories", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("dailyExcludedCategories", store: UserDefaults.standard)
     private var excludedCategories = "ai,住房,水电煤,话费网费,社保,Rent,Utilities"
     @State private var now = Date()
     @State private var showSettings = false
@@ -247,9 +247,9 @@ private enum AllowanceDisplayError: Error { case invalidTransaction }
 
 struct DailyAllowanceSettingsView: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("dailyMonthlyBudgetCents", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("dailyMonthlyBudgetCents", store: UserDefaults.standard)
     private var monthlyBudgetCents: Int = 0
-    @AppStorage("dailyExcludedCategories", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("dailyExcludedCategories", store: UserDefaults.standard)
     private var excludedCategories = "ai,住房,水电煤,话费网费,社保,Rent,Utilities"
     @State private var amount = ""
     @State private var categories = ""

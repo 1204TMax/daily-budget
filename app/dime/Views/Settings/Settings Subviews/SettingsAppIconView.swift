@@ -16,7 +16,7 @@ struct AppIconBundle: Hashable {
 }
 
 struct SettingsAppIconView: View {
-  @AppStorage("activeIcon", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("activeIcon", store: UserDefaults.standard)
   var activeIcon: String = "AppIcon"
   @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
 

@@ -202,9 +202,9 @@ extension RepeatType: AppEnum {
 struct ShortcutTransactionView: View {
     let transaction: Transaction
 
-    @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget")) var showCents: Bool = true
+    @AppStorage("showCents", store: UserDefaults.standard) var showCents: Bool = true
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
 
     var transactionAmountString: String {
         let numberFormatter = NumberFormatter()

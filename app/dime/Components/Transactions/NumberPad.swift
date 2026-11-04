@@ -20,8 +20,8 @@ struct NumberPad: View {
     var showingNotePicker: Bool = false
     var submit: () -> Void
 
-    @AppStorage("numberEntryType", store: UserDefaults(suiteName: "com.example.personalbudget")) var numberEntryType: Int = 1
-    @AppStorage("haptics", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    @AppStorage("numberEntryType", store: UserDefaults.standard) var numberEntryType: Int = 1
+    @AppStorage("haptics", store: UserDefaults.standard)
         var hapticType: Int = 1
 
     var numPadNumbers = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
@@ -241,7 +241,7 @@ struct NumberPadTextView: View {
     @Binding var isEditingDecimal: Bool
     @Binding var decimalValuesAssigned: AssignedDecimal
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
+    @AppStorage("currency", store: UserDefaults.standard) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
@@ -250,7 +250,7 @@ struct NumberPadTextView: View {
 //        return splitDouble(price)
 //    }
 
-    @AppStorage("numberEntryType", store: UserDefaults(suiteName: "com.example.personalbudget")) var numberEntryType: Int = 1
+    @AppStorage("numberEntryType", store: UserDefaults.standard) var numberEntryType: Int = 1
 
     public var amount: String {
         if numberEntryType == 1 {

@@ -55,12 +55,12 @@ struct SettingsUpcomingView: View {
             showFuture.toggle()
           }
           .onChange(of: showFuture) { newValue in
-            UserDefaults(suiteName: "com.example.personalbudget")!.set(
+            UserDefaults.standard.set(
               newValue, forKey: "showUpcomingTransactions")
 
             if !newValue {
               showSoon = false
-              UserDefaults(suiteName: "com.example.personalbudget")!.set(
+              UserDefaults.standard.set(
                 false, forKey: "showUpcomingTransactionsWhenUpcoming")
             }
           }
@@ -90,7 +90,7 @@ struct SettingsUpcomingView: View {
             showSoon.toggle()
           }
           .onChange(of: showSoon) { newValue in
-            UserDefaults(suiteName: "com.example.personalbudget")!.set(
+            UserDefaults.standard.set(
               newValue, forKey: "showUpcomingTransactionsWhenUpcoming")
           }
         }
@@ -117,9 +117,9 @@ struct SettingsUpcomingView: View {
     }
     .modifier(SettingsSubviewModifier())
     .onAppear {
-      showFuture = UserDefaults(suiteName: "com.example.personalbudget")!.bool(
+      showFuture = UserDefaults.standard.bool(
         forKey: "showUpcomingTransactions")
-      showSoon = UserDefaults(suiteName: "com.example.personalbudget")!.bool(
+      showSoon = UserDefaults.standard.bool(
         forKey: "showUpcomingTransactionsWhenUpcoming")
     }
   }

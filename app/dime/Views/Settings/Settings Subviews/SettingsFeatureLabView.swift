@@ -11,22 +11,22 @@ import SwiftUI
 struct SettingsGoofyView: View {
   @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
 
-  @AppStorage("confetti", store: UserDefaults(suiteName: "com.example.personalbudget")) var confetti:
+  @AppStorage("confetti", store: UserDefaults.standard) var confetti:
     Bool = false
 
-  //    @AppStorage("chromatic", store: UserDefaults(suiteName: "com.example.personalbudget")) var chromatic: Bool = false
+  //    @AppStorage("chromatic", store: UserDefaults.standard) var chromatic: Bool = false
 
-  @AppStorage("logViewLineGraph", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("logViewLineGraph", store: UserDefaults.standard)
   var lineGraph: Bool = false
 
-  @AppStorage("budgetViewStyle", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("budgetViewStyle", store: UserDefaults.standard)
   var budgetRows: Bool = false
 
-  @AppStorage("swapTimeLabel", store: UserDefaults(suiteName: "com.example.personalbudget"))
+  @AppStorage("swapTimeLabel", store: UserDefaults.standard)
   var swapTimeLabel: Bool = false
 
   @AppStorage(
-    "showTransactionRecommendations", store: UserDefaults(suiteName: "com.example.personalbudget"))
+    "showTransactionRecommendations", store: UserDefaults.standard)
   var showRecommendations: Bool = false
 
   @Namespace var animation
