@@ -135,7 +135,7 @@ struct HubConnectionView: View {
 
     private var loginContent: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("连接后，可以查看 Co-work 和 Duo 的每日应用收益。")
+            Text("连接后，可以查看应用收益、同步钱迹分类，并使用一键截图记账。")
                 .font(.system(.body, design: .rounded))
                 .foregroundColor(Color.PrimaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -149,7 +149,7 @@ struct HubConnectionView: View {
                 .padding(13)
                 .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            Text("报表收益不代表实际到账。预算仍按生活额度计算。密码不保存，App重启后需要重新连接。")
+            Text("报表收益不代表实际到账。预算仍按生活额度计算。密码不保存，安全会话保存在本机钥匙串。")
                 .font(.system(.caption, design: .rounded))
                 .foregroundColor(Color.SubtitleText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -179,16 +179,30 @@ struct HubConnectionView: View {
                 .font(.system(.headline, design: .rounded).weight(.semibold))
                 .foregroundColor(Color.IncomeGreen)
 
-            Text("这里只读取应用收益。退出连接后，将清除登录状态。")
+            Text("退出连接后，将清除本机登录状态，并暂停截图识别。")
                 .font(.system(.body, design: .rounded))
                 .foregroundColor(Color.PrimaryText)
                 .fixedSize(horizontal: false, vertical: true)
+
+            Text("连接会同时更新钱迹分类，并为快捷指令保存仅用于收益、分类和截图识别的安全会话。")
+                .font(.footnote).foregroundColor(Color.SubtitleText)
+            if let error = client.categorySyncError {
+                Text(error).font(.footnote).foregroundColor(.red)
+            }
+            if let error = client.mobileSessionError {
+                Text(error).font(.footnote).foregroundColor(.red)
+            }
+            if let error = client.connectionError {
+                Text(error).font(.footnote).foregroundColor(.red)
+            }
+
+            NavigationLink("设置一键截图记账") { ReceiptCaptureSetupView() }
 
             Button(role: .destructive) {
                 Task {
                     await client.logout()
                     password = ""
-                    dismiss()
+                    if !client.isAuthenticated { dismiss() }
                 }
             } label: {
                 Text("退出连接")

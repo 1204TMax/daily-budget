@@ -15,6 +15,10 @@ struct CustomTabBar: View {
     var topEdge: CGFloat
     var bottomEdge: CGFloat
     @State var addTransaction: Bool = false
+    @State private var didOpenOnLaunch = false
+    @State private var wasInBackground = false
+    @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var hubClient: HubIncomeClient
 
     @State var checkingFace: Bool = false
 
@@ -83,6 +87,23 @@ struct CustomTabBar: View {
         .padding(.bottom, bottomEdge - 10)
         .frame(maxWidth: .infinity)
         .background(Color.PrimaryBackground)
+        .onAppear {
+            guard !didOpenOnLaunch else { return }
+            didOpenOnLaunch = true
+            if !appLockVM.isAppLockEnabled || appLockVM.isAppUnLocked {
+                DispatchQueue.main.async { addTransaction = true }
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { wasInBackground = true }
+            if phase == .active, wasInBackground {
+                wasInBackground = false
+                if !appLockVM.isAppLockEnabled || appLockVM.isAppUnLocked { addTransaction = true }
+            }
+        }
+        .onChange(of: appLockVM.isAppUnLocked) { unlocked in
+            if unlocked { addTransaction = true }
+        }
         .fullScreenCover(isPresented: $addTransaction, onDismiss: {
             if confetti {
                 if count != transactions.count {
@@ -95,7 +116,7 @@ struct CustomTabBar: View {
             }
 
         }, content: {
-            TransactionView(toEdit: nil)
+            QuickEntryView(onRequestSync: { Task { await hubClient.refreshCategories() } })
         })
         .onChange(of: launchAdd) { _ in
             addTransaction = true

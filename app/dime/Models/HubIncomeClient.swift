@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import CoreData
 
 enum HubIncomeApp: String, CaseIterable, Identifiable {
     case cowork
@@ -187,11 +188,27 @@ final class HubIncomeClient: ObservableObject {
     @Published private(set) var isRefreshing = false
     @Published private(set) var connectionError: String?
     @Published private(set) var reports: [HubIncomeApp: HubIncomeReport] = [:]
+    @Published private(set) var isSyncingCategories = false
+    @Published private(set) var categorySyncError: String?
+    @Published private(set) var mobileSessionError: String?
 
     private var session: URLSession?
     private var cookieStorage: HTTPCookieStorage?
     private var redirectPolicy: HubRedirectPolicy?
     private var sessionVersion = 0
+    private var bearerToken: String?
+
+    init() {
+        do {
+            if let token = try MobileSessionStore.shared.currentToken {
+                bearerToken = token
+                session = makeEphemeralSession()
+                isAuthenticated = true
+            }
+        } catch {
+            connectionError = "无法读取安全登录状态，请解锁手机后重新连接。"
+        }
+    }
 
     func login(password: String) async {
         guard !password.isEmpty else {
@@ -199,6 +216,12 @@ final class HubIncomeClient: ObservableObject {
             return
         }
 
+        do {
+            try MobileSessionStore.shared.clear()
+        } catch {
+            connectionError = "无法更新安全登录状态，请解锁手机后重试。"
+            return
+        }
         clearSession()
         reports.removeAll()
         connectionError = nil
@@ -219,6 +242,8 @@ final class HubIncomeClient: ObservableObject {
 
             isAuthenticated = true
             await refresh()
+            await prepareMobileSession()
+            await refreshCategories()
         } catch {
             guard sessionVersion == version else { return }
             clearSession()
@@ -245,8 +270,7 @@ final class HubIncomeClient: ObservableObject {
                 let (data, response) = try await perform(request, using: activeSession)
                 guard sessionVersion == version else { return }
                 if response.statusCode == 401 {
-                    clearSession()
-                    connectionError = "工作台 登录已失效，请重新连接。"
+                    expireAuthentication()
                     return
                 }
                 guard (200..<300).contains(response.statusCode) else {
@@ -257,8 +281,7 @@ final class HubIncomeClient: ObservableObject {
             } catch {
                 guard sessionVersion == version else { return }
                 if case HubIncomeClientError.httpStatus(401) = error {
-                    clearSession()
-                    connectionError = "工作台 登录已失效，请重新连接。"
+                    expireAuthentication()
                     return
                 }
                 reports[app] = .failed(app: app)
@@ -274,9 +297,59 @@ final class HubIncomeClient: ObservableObject {
             _ = try? await perform(request, using: activeSession)
         }
         guard sessionVersion == version else { return }
+        do {
+            try MobileSessionStore.shared.clear()
+        } catch {
+            connectionError = "安全登录状态未能清除，请解锁手机后重试退出。"
+            return
+        }
         clearSession()
         reports.removeAll()
         connectionError = nil
+    }
+
+    func refreshCategories() async {
+        guard isAuthenticated, let activeSession = session, !isSyncingCategories else { return }
+        isSyncingCategories = true
+        categorySyncError = nil
+        let version = sessionVersion
+        defer { if sessionVersion == version { isSyncingCategories = false } }
+        do {
+            let (data, response) = try await perform(makeRequest(path: "/api/qianji/categories"), using: activeSession)
+            guard version == sessionVersion else { return }
+            if response.statusCode == 401 { expireAuthentication(); return }
+            guard response.statusCode == 200 else { throw HubIncomeClientError.httpStatus(response.statusCode) }
+            let snapshot = try QianjiCategorySnapshot.decodeAndValidate(data)
+            try QianjiCategoryCatalog.shared.apply(snapshot: snapshot, context: DataController.shared.container.viewContext)
+        } catch {
+            guard version == sessionVersion else { return }
+            categorySyncError = (error as? QianjiCategoryCatalogError)?.localizedDescription
+                ?? "分类目录暂时无法同步，已保留上次成功的目录。"
+        }
+    }
+
+    private func prepareMobileSession() async {
+        guard isAuthenticated, let activeSession = session else { return }
+        let version = sessionVersion
+        mobileSessionError = nil
+        do {
+            let body = try JSONSerialization.data(withJSONObject: ["deviceId": try MobileSessionStore.shared.deviceID])
+            let (data, response) = try await perform(makeRequest(path: "/api/mobile/session", method: "POST", body: body), using: activeSession)
+            guard version == sessionVersion else { return }
+            guard response.statusCode == 201 else { throw HubIncomeClientError.httpStatus(response.statusCode) }
+            struct Payload: Decodable { let token: String; let expiresAt: String }
+            let payload = try JSONDecoder().decode(Payload.self, from: data)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            guard let expiry = formatter.date(from: payload.expiresAt), expiry > Date() else {
+                throw HubIncomeClientError.invalidResponse
+            }
+            try MobileSessionStore.shared.store(token: payload.token, expiresAt: expiry)
+            bearerToken = payload.token
+        } catch {
+            guard version == sessionVersion else { return }
+            mobileSessionError = "后台记账会话未能保存，请在连接设置中重新登录后再使用一键记账。"
+        }
     }
 
     private func makeEphemeralSession() -> URLSession {
@@ -301,10 +374,20 @@ final class HubIncomeClient: ObservableObject {
         }
         session?.invalidateAndCancel()
         session = nil
+        bearerToken = nil
         cookieStorage = nil
         redirectPolicy = nil
         isAuthenticated = false
         isRefreshing = false
+        isSyncingCategories = false
+    }
+
+    private func expireAuthentication() {
+        var message = "工作台登录已失效，请重新连接。"
+        do { try MobileSessionStore.shared.clear() }
+        catch { message += "安全缓存未能清理，请解锁手机后重试。" }
+        clearSession()
+        connectionError = message
     }
 
     private func makeRequest(
@@ -323,6 +406,7 @@ final class HubIncomeClient: ObservableObject {
         request.httpMethod = method
         request.httpShouldHandleCookies = true
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let bearerToken { request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization") }
         if method == "POST" {
             request.setValue(Self.origin.absoluteString, forHTTPHeaderField: "Origin")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

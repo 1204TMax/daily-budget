@@ -28,6 +28,7 @@ class OverallTransactionManager: ObservableObject {
 }
 
 struct HomeView: View {
+    @EnvironmentObject private var hubClient: HubIncomeClient
     @EnvironmentObject var appLockVM: AppLockViewModel
 
     @StateObject var toastPresenter = OverallToastPresenter()
@@ -180,6 +181,9 @@ struct HomeView: View {
             if appLockVM.isAppLockEnabled && fromURL4 {
                 currentTab = "Budget"
             }
+        }
+        .task {
+            if hubClient.isAuthenticated { await hubClient.refreshCategories() }
         }
         .onOpenURL { url in
             if url.host == "search" {

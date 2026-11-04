@@ -11,6 +11,7 @@ import SwiftUI
 @main
 struct dimeApp: App {
     @StateObject var dataController: DataController
+    @StateObject var hubClient = HubIncomeClient()
     @StateObject var appLockVM = AppLockViewModel()
     @StateObject var tabBarManager = TabBarManager()
 
@@ -22,6 +23,7 @@ struct dimeApp: App {
                 .environment(\.managedObjectContext, dataController.container.viewContext)
                 .environmentObject(appLockVM)
                 .environmentObject(dataController)
+                .environmentObject(hubClient)
                 .environmentObject(tabBarManager)
         }
     }

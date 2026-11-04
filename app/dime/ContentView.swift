@@ -86,7 +86,7 @@ struct ContentView: View {
             }
 
             if firstLaunch {
-                showIntro = true
+                showIntro = false
                 firstLaunch = false
                 showUpdateSheet = false
 

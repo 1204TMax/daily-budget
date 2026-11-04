@@ -14,7 +14,7 @@ struct DailyAllowanceView: View {
     @State private var now = Date()
     @State private var showSettings = false
     @State private var showCalculation = false
-    @StateObject private var hubClient = HubIncomeClient()
+    @EnvironmentObject private var hubClient: HubIncomeClient
 
     let topEdge: CGFloat
     let bottomEdge: CGFloat
