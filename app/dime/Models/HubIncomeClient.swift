@@ -93,9 +93,7 @@ enum HubIncomePayloadDecoder {
         let value: Decimal?
         let display: String?
         let state: String?
-        let incomeDate: String?
         let dataDate: String?
-        let asOf: String?
     }
 
     static func decode(_ data: Data, for app: HubIncomeApp) throws -> HubIncomeReport {
@@ -105,7 +103,7 @@ enum HubIncomePayloadDecoder {
             return .missing(app: app, reportDate: payload.reportDate)
         }
 
-        let dataDate = firstDate(card.incomeDate, card.dataDate, card.asOf)
+        let dataDate = sourceDataDate(card.dataDate)
         let state: HubIncomeState
         switch card.state {
         case "reported": state = card.value == nil ? .missing : .reported
@@ -124,17 +122,13 @@ enum HubIncomePayloadDecoder {
         )
     }
 
-    private static func firstDate(_ values: String?...) -> String? {
-        for value in values {
-            guard let value else { continue }
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let date = String(trimmed.prefix(10))
-            if date.range(of: "^\\d{4}-\\d{2}-\\d{2}$", options: .regularExpression) != nil {
-                return date
-            }
+    private static func sourceDataDate(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: "^\\d{4}-\\d{2}-\\d{2}$", options: .regularExpression) != nil else {
+            return nil
         }
-        return nil
+        return trimmed
     }
 }
 
@@ -256,17 +250,13 @@ final class HubIncomeClient: ObservableObject {
         isRefreshing = true
         connectionError = nil
         let version = sessionVersion
+        let savingsLedger = IncomeSavingsLedger.shared
+        savingsLedger.beginRefresh()
         defer { if sessionVersion == version { isRefreshing = false } }
         for app in HubIncomeApp.allCases {
             guard sessionVersion == version else { return }
             do {
-                let request = makeRequest(
-                    path: "/api/report",
-                    queryItems: [
-                        URLQueryItem(name: "app", value: app.rawValue),
-                        URLQueryItem(name: "type", value: "daily"),
-                    ]
-                )
+                let request = makeReportRequest(for: app)
                 let (data, response) = try await perform(request, using: activeSession)
                 guard sessionVersion == version else { return }
                 if response.statusCode == 401 {
@@ -277,7 +267,9 @@ final class HubIncomeClient: ObservableObject {
                     reports[app] = .failed(app: app)
                     continue
                 }
-                reports[app] = try HubIncomePayloadDecoder.decode(data, for: app)
+                let report = try HubIncomePayloadDecoder.decode(data, for: app)
+                reports[app] = report
+                _ = savingsLedger.record(report: report)
             } catch {
                 guard sessionVersion == version else { return }
                 if case HubIncomeClientError.httpStatus(401) = error {
@@ -287,6 +279,33 @@ final class HubIncomeClient: ObservableObject {
                 reports[app] = .failed(app: app)
             }
         }
+
+        var backfillFailed = false
+        for day in savingsLedger.backfillDates() {
+            for app in HubIncomeApp.allCases {
+                guard sessionVersion == version else { return }
+                do {
+                    let request = makeReportRequest(for: app, date: day)
+                    let (data, response) = try await perform(request, using: activeSession)
+                    guard sessionVersion == version else { return }
+                    if response.statusCode == 401 {
+                        expireAuthentication()
+                        return
+                    }
+                    guard (200..<300).contains(response.statusCode) else {
+                        backfillFailed = true
+                        continue
+                    }
+                    let report = try HubIncomePayloadDecoder.decode(data, for: app)
+                    _ = savingsLedger.record(report: report)
+                } catch {
+                    guard sessionVersion == version else { return }
+                    backfillFailed = true
+                }
+            }
+        }
+        if backfillFailed { savingsLedger.noteRefreshFailure() }
+        savingsLedger.refresh()
     }
 
     func logout() async {
@@ -413,6 +432,15 @@ final class HubIncomeClient: ObservableObject {
         }
         request.httpBody = body
         return request
+    }
+
+    private func makeReportRequest(for app: HubIncomeApp, date: String? = nil) -> URLRequest {
+        var queryItems = [
+            URLQueryItem(name: "app", value: app.rawValue),
+            URLQueryItem(name: "type", value: "daily"),
+        ]
+        if let date { queryItems.append(URLQueryItem(name: "date", value: date)) }
+        return makeRequest(path: "/api/report", queryItems: queryItems)
     }
 
     private func perform(_ request: URLRequest, using activeSession: URLSession) async throws -> (Data, HTTPURLResponse) {

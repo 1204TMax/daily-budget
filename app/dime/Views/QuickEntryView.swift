@@ -132,7 +132,10 @@ struct QuickEntryView: View {
             }
         }
         .background(background.ignoresSafeArea())
-        .onAppear(perform: selectDefaultCategoryIfNeeded)
+        .onAppear {
+            _ = catalog.refreshUsage(context: context)
+            selectDefaultCategoryIfNeeded()
+        }
         .onChange(of: income) { _ in
             categoryPath.removeAll()
             selectedCategoryID = nil
@@ -496,21 +499,21 @@ struct QuickEntryView: View {
                 .onSubmit { noteFieldFocused = false }
                 .accessibilityLabel("账单备注")
 
-            Rectangle()
-                .fill(Color(uiColor: .separator).opacity(0.55))
-                .frame(width: 1, height: 30)
-
-            Text(amount.displayText)
-                .font(.system(size: 27, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundColor(tint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .frame(minWidth: 83, alignment: .trailing)
-                .accessibilityLabel("金额 \(amount.displayText) 元")
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(amount.displayText)
+                    .font(.system(size: 26, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundColor(tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .frame(minWidth: 83, alignment: .trailing)
+                    .accessibilityLabel("金额 \(amount.displayText) 元")
+                DailyAllowanceInlineBalance()
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
         .padding(.horizontal, 15)
-        .frame(height: 58)
+        .frame(height: 72)
         .background(secondaryBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
@@ -636,6 +639,8 @@ struct QuickEntryView: View {
                 presentAlert(title: "账单保存失败", message: error)
                 return
             }
+
+            _ = catalog.refreshUsage(context: context)
 
             if keepOpen {
                 amount.reset()

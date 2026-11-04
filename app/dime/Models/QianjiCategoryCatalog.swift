@@ -241,6 +241,87 @@ public struct QianjiCategoryIndex {
     }
 }
 
+enum QianjiCategoryHistoryUsage {
+    static func categoryID(from rawJSON: String) -> String? {
+        guard let data = rawJSON.data(using: .utf8),
+              let bill = try? JSONDecoder().decode(RawBill.self, from: data) else { return nil }
+        return bill.categoryID?.stringValue
+    }
+
+    private struct RawBill: Decodable {
+        let categoryID: ExactID?
+
+        enum CodingKeys: String, CodingKey {
+            case categoryID = "cateid"
+        }
+    }
+
+    private enum ExactID: Decodable {
+        case string(String)
+        case integer(Int64)
+
+        var stringValue: String {
+            switch self {
+            case .string(let value): return value
+            case .integer(let value): return String(value)
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if let string = try? value.decode(String.self) {
+                self = .string(string)
+            } else {
+                self = .integer(try value.decode(Int64.self))
+            }
+        }
+    }
+}
+
+enum QianjiCategoryUsageOrdering {
+    static func aggregate(
+        categories: [QianjiCategoryRecord],
+        directCounts: [QianjiCategoryIdentity: Int]
+    ) -> [QianjiCategoryIdentity: Int] {
+        let byIdentity = Dictionary(uniqueKeysWithValues: categories.map {
+            (QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), $0)
+        })
+        var totals = directCounts
+        for category in categories {
+            let identity = QianjiCategoryIdentity(bookID: category.bookId, categoryID: category.id)
+            let direct = directCounts[identity, default: 0]
+            guard direct > 0 else { continue }
+            var parentID = category.parentId
+            var depth = 0
+            while let id = parentID, depth < QianjiCategorySnapshot.maximumHierarchyDepth {
+                let parentIdentity = QianjiCategoryIdentity(bookID: category.bookId, categoryID: id)
+                totals[parentIdentity, default: 0] += direct
+                parentID = byIdentity[parentIdentity]?.parentId
+                depth += 1
+            }
+        }
+        return totals
+    }
+
+    static func ordered(
+        _ records: [QianjiCategoryRecord],
+        usageCounts: [QianjiCategoryIdentity: Int],
+        onlyUsed: Bool
+    ) -> [QianjiCategoryRecord] {
+        records
+            .filter {
+                !onlyUsed || usageCounts[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0] > 0
+            }
+            .sorted {
+                let lhs = usageCounts[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0]
+                let rhs = usageCounts[QianjiCategoryIdentity(bookID: $1.bookId, categoryID: $1.id), default: 0]
+                if lhs != rhs { return lhs > rhs }
+                if $0.sourceOrder != $1.sourceOrder { return $0.sourceOrder < $1.sourceOrder }
+                return $0.id < $1.id
+            }
+    }
+}
+
 public enum QianjiCategoryCatalogError: Error, LocalizedError, Equatable {
     case unsupportedSchema(Int)
     case incompleteSnapshot
@@ -349,6 +430,14 @@ public final class QianjiCategoryCatalog: ObservableObject {
     private var index: QianjiCategoryIndex?
     private var mappingByIdentity: [QianjiCategoryIdentity: UUID] = [:]
     private var initialReuseBookID: String?
+    private var usageCountByIdentity: [QianjiCategoryIdentity: Int] = [:]
+    private var usageFilteringEnabled = false
+
+    private struct CachedCategoryUse: Codable {
+        let bookID: String
+        let categoryID: String
+        let count: Int
+    }
 
     private struct CachePayload: Codable {
         let version: Int
@@ -356,6 +445,8 @@ public final class QianjiCategoryCatalog: ObservableObject {
         let selectedBookID: String?
         let mappings: [QianjiCategoryMapping]
         let initialReuseBookID: String?
+        let usageCounts: [CachedCategoryUse]?
+        let usageFilteringEnabled: Bool?
     }
 
     private init(defaults: UserDefaults = .standard) {
@@ -391,12 +482,14 @@ public final class QianjiCategoryCatalog: ObservableObject {
             snapshot = payload.snapshot
             index = restoredIndex
             mappingByIdentity = restoredMappings
+            usageFilteringEnabled = payload.usageFilteringEnabled ?? false
+            usageCountByIdentity = Dictionary(uniqueKeysWithValues: (payload.usageCounts ?? []).map {
+                (QianjiCategoryIdentity(bookID: $0.bookID, categoryID: $0.categoryID), $0.count)
+            })
             selectedBookID = payload.selectedBookID
             initialReuseBookID = payload.initialReuseBookID
             books = payload.snapshot.books
-            categories = payload.selectedBookID.map { selectedID in
-                restoredIndex.allCategories.filter { $0.bookId == selectedID }
-            } ?? []
+            updateVisibleCategories()
             isLoaded = true
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -405,19 +498,19 @@ public final class QianjiCategoryCatalog: ObservableObject {
 
     public func roots(income: Bool) -> [QianjiCategoryRecord] {
         guard let index, let selectedBookID else { return [] }
-        return index.roots(bookID: selectedBookID, income: income)
+        return orderedVisible(index.roots(bookID: selectedBookID, income: income))
     }
 
     public func children(of category: QianjiCategoryRecord) -> [QianjiCategoryRecord] {
         guard category.bookId == selectedBookID, let index else { return [] }
-        return index.children(of: category)
+        return orderedVisible(index.children(of: category).filter { $0.income == category.income })
     }
 
     public func children(of categoryID: String) -> [QianjiCategoryRecord] {
         guard let selectedBookID, let parent = index?.record(bookID: selectedBookID, categoryID: categoryID) else {
             return []
         }
-        return index?.children(of: parent) ?? []
+        return index.map { orderedVisible($0.children(of: parent)) } ?? []
     }
 
     public func record(bookID: String, categoryID: String) -> QianjiCategoryRecord? {
@@ -437,21 +530,25 @@ public final class QianjiCategoryCatalog: ObservableObject {
             return false
         }
         selectedBookID = id
-        categories = index.allCategories.filter { $0.bookId == id }
+        updateVisibleCategories()
         errorMessage = nil
         persistSelection()
         return true
     }
 
     private func persistSelection() {
-        guard let snapshot else { return }
+        guard snapshot != nil else { return }
         do {
             let payload = CachePayload(
                 version: 1,
-                snapshot: snapshot,
+                snapshot: snapshotForCache(),
                 selectedBookID: selectedBookID,
                 mappings: Self.sortedMappings(mappingByIdentity),
-                initialReuseBookID: initialReuseBookID
+                initialReuseBookID: initialReuseBookID,
+                usageCounts: usageCountByIdentity.map {
+                    CachedCategoryUse(bookID: $0.key.bookID, categoryID: $0.key.categoryID, count: $0.value)
+                },
+                usageFilteringEnabled: usageFilteringEnabled
             )
             defaults.set(try Self.makeEncoder().encode(payload), forKey: Self.cacheKey)
         } catch {
@@ -476,6 +573,35 @@ public final class QianjiCategoryCatalog: ObservableObject {
         encoder.outputFormatting = [.sortedKeys]
         return encoder
     }
+
+    private func orderedVisible(_ records: [QianjiCategoryRecord]) -> [QianjiCategoryRecord] {
+        QianjiCategoryUsageOrdering.ordered(records, usageCounts: usageCountByIdentity, onlyUsed: usageFilteringEnabled)
+    }
+
+    private func updateVisibleCategories() {
+        guard let index, let selectedBookID else {
+            categories = []
+            return
+        }
+        categories = orderedVisible(index.allCategories.filter { $0.bookId == selectedBookID })
+    }
+
+    private func snapshotForCache(_ source: QianjiCategorySnapshot? = nil) -> QianjiCategorySnapshot {
+        guard let snapshot = source ?? snapshot else {
+            return QianjiCategorySnapshot(complete: true, books: [], categories: [])
+        }
+        guard usageFilteringEnabled else { return snapshot }
+        let visible = snapshot.categories.filter {
+            usageCountByIdentity[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0] > 0
+        }
+        return QianjiCategorySnapshot(
+            schemaVersion: snapshot.schemaVersion,
+            complete: snapshot.complete,
+            syncedAt: snapshot.syncedAt,
+            books: snapshot.books,
+            categories: visible
+        )
+    }
 }
 
 #if !CATALOG_MODEL_ONLY && canImport(CoreData)
@@ -483,7 +609,116 @@ import CoreData
 
 @MainActor
 public extension QianjiCategoryCatalog {
-    func apply(snapshot incoming: QianjiCategorySnapshot, context: NSManagedObjectContext) throws {
+    /// Refresh category visibility and popularity from the complete local source mirror and local bills.
+    /// Imported Transactions are omitted because their source mirrors already count once.
+    @discardableResult
+    func refreshUsage(context: NSManagedObjectContext) -> Bool {
+        guard context.parent == nil, context.persistentStoreCoordinator != nil else {
+            errorMessage = "无法安全读取本机分类使用记录。"
+            return false
+        }
+        guard !context.hasChanges else {
+            errorMessage = "本机账单正在修改，稍后再更新分类顺序。"
+            return false
+        }
+        guard let index else { return false }
+
+        do {
+            let metadataRequest = NSFetchRequest<NSManagedObject>(entityName: "QianjiImportMetadata")
+            metadataRequest.sortDescriptors = [NSSortDescriptor(key: "generatedAt", ascending: false)]
+            metadataRequest.fetchLimit = 1
+            let metadata = try context.fetch(metadataRequest).first
+            let namespace = metadata?.value(forKey: "sourceNamespace") as? String
+            let expectedSourceCount = (metadata?.value(forKey: "recordCount") as? NSNumber)?.intValue ?? 0
+
+            let sourceRequest = NSFetchRequest<NSManagedObject>(entityName: "QianjiSourceRecord")
+            sourceRequest.sortDescriptors = []
+            let allSourceRecords = try context.fetch(sourceRequest)
+            let sourceRecords = allSourceRecords.filter {
+                guard let namespace else { return false }
+                return $0.value(forKey: "sourceNamespace") as? String == namespace
+            }
+            let historyIsComplete = expectedSourceCount > 0 && sourceRecords.count == expectedSourceCount
+
+            var directCounts: [QianjiCategoryIdentity: Int] = [:]
+            if historyIsComplete {
+                for source in sourceRecords {
+                    guard let bookID = source.value(forKey: "bookID") as? String,
+                          let rawJSON = source.value(forKey: "rawJSON") as? String,
+                          let categoryID = QianjiCategoryHistoryUsage.categoryID(from: rawJSON),
+                          index.record(bookID: bookID, categoryID: categoryID) != nil else { continue }
+                    let identity = QianjiCategoryIdentity(bookID: bookID, categoryID: categoryID)
+                    directCounts[identity, default: 0] += 1
+                }
+            }
+
+            var localIDToIdentity: [UUID: QianjiCategoryIdentity] = [:]
+            for (identity, localID) in mappingByIdentity {
+                localIDToIdentity[localID] = identity
+            }
+            let transactionRequest = NSFetchRequest<NSManagedObject>(entityName: "Transaction")
+            transactionRequest.sortDescriptors = []
+            for transaction in try context.fetch(transactionRequest) {
+                guard transaction.value(forKey: "qianjiSourceKey") == nil,
+                      let category = transaction.value(forKey: "category") as? NSManagedObject,
+                      let localID = category.value(forKey: "id") as? UUID,
+                      let identity = localIDToIdentity[localID],
+                      index.record(bookID: identity.bookID, categoryID: identity.categoryID) != nil else { continue }
+                directCounts[identity, default: 0] += 1
+            }
+
+            let totals = QianjiCategoryUsageOrdering.aggregate(
+                categories: index.allCategories,
+                directCounts: directCounts
+            )
+
+            // Prune unused rows only after verifying a complete source snapshot. Any link protects
+            // the row because Category has cascade relationships in the app's Core Data model.
+            var deletedLocalIDs = Set<UUID>()
+            if historyIsComplete {
+                let categoryRequest = NSFetchRequest<NSManagedObject>(entityName: "Category")
+                categoryRequest.sortDescriptors = []
+                let localCategories = try context.fetch(categoryRequest)
+                let protectedLocalIDs = Set(mappingByIdentity.compactMap { identity, localID in
+                    totals[identity, default: 0] > 0 ? localID : nil
+                })
+                for object in localCategories {
+                    if let localID = object.value(forKey: "id") as? UUID,
+                       protectedLocalIDs.contains(localID) { continue }
+                    guard !Self.categoryHasRelatedData(object) else { continue }
+                    context.delete(object)
+                    if let localID = object.value(forKey: "id") as? UUID {
+                        deletedLocalIDs.insert(localID)
+                    }
+                }
+            }
+
+            if context.hasChanges {
+                do { try context.save() }
+                catch {
+                    context.rollback()
+                    throw error
+                }
+            }
+
+            mappingByIdentity = mappingByIdentity.filter { !deletedLocalIDs.contains($0.value) }
+            usageCountByIdentity = totals
+            usageFilteringEnabled = historyIsComplete
+            updateVisibleCategories()
+            persistSelection()
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = "读取分类使用记录失败：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func apply(
+        snapshot incoming: QianjiCategorySnapshot,
+        context: NSManagedObjectContext,
+        refreshHistoryUsage: Bool = true
+    ) throws {
         let incomingIndex = try incoming.validatedIndex()
         guard context.parent == nil else { throw QianjiCategoryCatalogError.nestedContextUnsupported }
         guard !context.hasChanges else { throw QianjiCategoryCatalogError.pendingContextChanges }
@@ -519,11 +754,15 @@ public extension QianjiCategoryCatalog {
 
                 var claimedLocalIDs = Set(nextMappings.values)
                 for record in incomingIndex.allCategories {
+                    let identity = QianjiCategoryIdentity(bookID: record.bookId, categoryID: record.id)
+                    if refreshHistoryUsage, usageFilteringEnabled,
+                       usageCountByIdentity[identity, default: 0] == 0 {
+                        continue
+                    }
                     guard let rawType = record.type, rawType == 0 || rawType == 1 else {
                         throw QianjiCategoryCatalogError.unknownCategoryType(record.id, record.type)
                     }
                     let income = rawType == 1
-                    let identity = QianjiCategoryIdentity(bookID: record.bookId, categoryID: record.id)
                     let target: Category
 
                     if let localID = nextMappings[identity] {
@@ -581,10 +820,14 @@ public extension QianjiCategoryCatalog {
 
                 let payload = CachePayload(
                     version: 1,
-                    snapshot: incoming,
+                    snapshot: refreshHistoryUsage ? snapshotForCache(incoming) : incoming,
                     selectedBookID: nextSelectedBookID,
                     mappings: Self.sortedMappings(nextMappings),
-                    initialReuseBookID: nextInitialReuseBookID
+                    initialReuseBookID: nextInitialReuseBookID,
+                    usageCounts: usageCountByIdentity.map {
+                        CachedCategoryUse(bookID: $0.key.bookID, categoryID: $0.key.categoryID, count: $0.value)
+                    },
+                    usageFilteringEnabled: usageFilteringEnabled
                 )
                 cacheData = try Self.makeEncoder().encode(payload)
                 try child.save()
@@ -616,11 +859,10 @@ public extension QianjiCategoryCatalog {
         initialReuseBookID = nextInitialReuseBookID
         selectedBookID = nextSelectedBookID
         books = incoming.books
-        categories = nextSelectedBookID.map { id in
-            incomingIndex.allCategories.filter { $0.bookId == id }
-        } ?? []
+        updateVisibleCategories()
         isLoaded = true
         errorMessage = nil
+        if refreshHistoryUsage { _ = refreshUsage(context: context) }
     }
 
     func managedCategory(
@@ -664,6 +906,20 @@ public extension QianjiCategoryCatalog {
         guard let localID = managedCategory.id, let index else { return nil }
         guard let (identity, _) = mappingByIdentity.first(where: { $0.value == localID }) else { return nil }
         return index.record(bookID: identity.bookID, categoryID: identity.categoryID)
+    }
+
+    static func categoryHasRelatedData(_ category: NSManagedObject) -> Bool {
+        for relationship in category.entity.relationshipsByName.values {
+            guard let value = category.value(forKey: relationship.name) else { continue }
+            if relationship.isToMany {
+                if let set = value as? NSSet, set.count == 0 { continue }
+                if let orderedSet = value as? NSOrderedSet, orderedSet.count == 0 { continue }
+                if let array = value as? [Any], array.isEmpty { continue }
+                return true
+            }
+            return true
+        }
+        return false
     }
 
     private static func emoji(for categoryName: String) -> String {

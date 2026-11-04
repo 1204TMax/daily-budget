@@ -185,7 +185,19 @@ struct HomeView: View {
         }
         .task {
             await qianjiMigration.bootstrapIfPresent(context: moc)
-            if hubClient.isAuthenticated { await hubClient.refreshCategories() }
+            _ = QianjiCategoryCatalog.shared.refreshUsage(context: moc)
+            DailyBudgetStore.shared.start(context: moc)
+            IncomeSavingsLedger.shared.refresh()
+            if hubClient.isAuthenticated {
+                await hubClient.refreshCategories()
+                await hubClient.refresh()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            IncomeSavingsLedger.shared.refresh()
+            Task {
+                if hubClient.isAuthenticated { await hubClient.refresh() }
+            }
         }
         .overlay(alignment: .top) {
             if qianjiMigration.isImporting {

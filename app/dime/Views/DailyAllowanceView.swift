@@ -1,22 +1,19 @@
 import Combine
 import CoreData
 import SwiftUI
-import WidgetKit
 
 /// Personal fork: an allowance is a spending plan, not the balance of a bank account.
+@MainActor
 struct DailyAllowanceView: View {
-    @FetchRequest(sortDescriptors: [NSSortDescriptor(keyPath: \Transaction.date, ascending: false)])
-    private var transactions: FetchedResults<Transaction>
-    @FetchRequest(entity: NSEntityDescription.entity(forEntityName: "QianjiSourceRecord", in: DataController.shared.container.viewContext)!, sortDescriptors: [NSSortDescriptor(key: "occurredAt", ascending: false)])
-    private var qianjiSourceRecords: FetchedResults<NSManagedObject>
+    @ObservedObject private var budgetStore = DailyBudgetStore.shared
+    @ObservedObject private var incomeSavings = IncomeSavingsLedger.shared
+    @Environment(\.managedObjectContext) private var context
     @FetchRequest(entity: NSEntityDescription.entity(forEntityName: "QianjiImportMetadata", in: DataController.shared.container.viewContext)!, sortDescriptors: [NSSortDescriptor(key: "generatedAt", ascending: false)])
     private var qianjiMetadata: FetchedResults<NSManagedObject>
     @ObservedObject private var qianjiMigration = QianjiMigration.shared
     @State private var showQianjiHistory = false
     @AppStorage("dailyMonthlyBudgetCents", store: UserDefaults.standard)
     private var monthlyBudgetCents: Int = 0
-    @AppStorage("dailyExcludedCategories", store: UserDefaults.standard)
-    private var excludedCategories = "ai,住房,水电煤,话费网费,社保,Rent,Utilities"
     @State private var now = Date()
     @State private var showSettings = false
     @State private var showCalculation = false
@@ -27,58 +24,6 @@ struct DailyAllowanceView: View {
     let onAdd: () -> Void
     let onShowLog: () -> Void
     let onShowInsights: () -> Void
-
-    private var calendar: Calendar {
-        var value = Calendar(identifier: .gregorian)
-        value.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        return value
-    }
-
-    private var snapshot: Result<DailyAllowanceResult, Error> {
-        Result {
-            let metadata = qianjiMetadata.first
-            let primaryBookID = metadata?.value(forKey: "primaryBookID") as? String
-            let sourceNamespace = metadata?.value(forKey: "sourceNamespace") as? String
-            let transactionsByID = Dictionary(transactions.compactMap { transaction in
-                transaction.id.map { ($0, transaction) }
-            }, uniquingKeysWith: { first, _ in first })
-            func event(for transaction: Transaction) throws -> DailyAllowanceEvent {
-                guard let date = transaction.date, transaction.amount.isFinite, transaction.amount >= 0,
-                      let cents = Int64(exactly: (transaction.amount * 100).rounded()) else {
-                    throw AllowanceDisplayError.invalidTransaction
-                }
-                return DailyAllowanceEvent(date: date, category: transaction.category?.name ?? "未分类", amountCents: cents, kind: transaction.income ? .income : .expense)
-            }
-            var events = try transactions.filter { transaction in
-                guard transaction.value(forKey: "qianjiSourceKey") == nil else { return false }
-                guard let primaryBookID else { return true }
-                guard let category = transaction.category,
-                      let origin = QianjiCategoryCatalog.shared.record(for: category) else { return true }
-                return origin.bookId == primaryBookID
-            }.map { try event(for: $0) }
-            for source in qianjiSourceRecords {
-                guard source.value(forKey: "sourceNamespace") as? String == sourceNamespace,
-                      source.value(forKey: "bookID") as? String == primaryBookID,
-                      source.value(forKey: "currencyCode") as? String == "CNY",
-                      (source.value(forKey: "budgetExcluded") as? NSNumber)?.boolValue != true else { continue }
-                if let projectionID = source.value(forKey: "projectionID") as? UUID {
-                    // Local edits and deletions of an imported ordinary bill affect its budget.
-                    if let transaction = transactionsByID[projectionID] { events.append(try event(for: transaction)) }
-                } else {
-                    let amount = (source.value(forKey: "budgetExpenseCents") as? NSNumber)?.int64Value ?? 0
-                    guard amount > 0, let date = source.value(forKey: "occurredAt") as? Date else { continue }
-                    events.append(DailyAllowanceEvent(date: date, category: source.value(forKey: "categoryName") as? String ?? "未分类", amountCents: amount, kind: .expense))
-                }
-            }
-            return try DailyAllowanceCalculator.calculate(
-                monthlyBudgetCents: Int64(monthlyBudgetCents),
-                events: events,
-                now: now,
-                calendar: calendar,
-                excludedCategories: Set(excludedCategories.split(separator: ",").map(String.init))
-            )
-        }
-    }
 
     var body: some View {
         ScrollView {
@@ -101,15 +46,15 @@ struct DailyAllowanceView: View {
                     .accessibilityLabel("设置每日预算")
                 }
 
-                switch snapshot {
-                case .success(let result):
-                    allowanceCard(result)
-                    detailsCard(result)
-                case .failure:
+                if let savings = budgetStore.result {
+                    allowanceCard(savings.allowance)
+                    savingsCards(savings)
+                    detailsCard(savings.allowance)
+                } else {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("暂时无法计算额度", systemImage: "exclamationmark.circle")
                             .font(.headline)
-                        Text("账单存在缺失日期或无效金额。请先检查账单，预算不会把它们当成零。")
+                        Text(budgetStore.error ?? "正在读取账单和累计预算…")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                         Button("查看账单", action: onShowLog)
@@ -151,9 +96,12 @@ struct DailyAllowanceView: View {
                 if let message = qianjiMigration.error {
                     Text("钱迹导入未完成：\(message)").font(.footnote).foregroundColor(.red)
                 }
-                HubIncomeSummaryView(client: hubClient)
+                DisclosureGroup("查看应用收益来源") {
+                    HubIncomeSummaryView(client: hubClient)
+                }
+                .font(.subheadline)
 
-                Text("按北京时间和本月账单计算。固定账单、工作成本单独预留；应用报表收益不会自动变成可花余额。")
+                Text("以上是预算分账，不是银行卡余额。固定支出和存款单独保留，不补贴日常花费。")
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -175,7 +123,11 @@ struct DailyAllowanceView: View {
         } message: {
             Text(calculationMessage)
         }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
+        .onAppear { budgetStore.start(context: context) }
+        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) {
+            now = $0
+            budgetStore.refresh(now: $0)
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             now = Date()
         }
@@ -201,7 +153,7 @@ struct DailyAllowanceView: View {
                 .lineLimit(1)
                 .foregroundColor(.white)
                 .accessibilityIdentifier("todayRemainingAmount")
-            Text("按本月剩余预算分配")
+            Text("每日结余单独累计，不重复分配")
                 .font(.caption)
                 .foregroundColor(.white.opacity(0.75))
             HStack {
@@ -233,6 +185,90 @@ struct DailyAllowanceView: View {
         )
     }
 
+    private func savingsCards(_ result: DailySavingsResult) -> some View {
+        VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Label("省下来的", systemImage: "leaf")
+                        .font(.headline)
+                    Spacer()
+                    Text("一直累计")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Text(Self.money(min(result.savedThroughYesterdayCents, result.savedIncludingTodayCents)))
+                    .font(.system(size: 36, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityIdentifier("cumulativeSavedAmount")
+                Text("今天待结算 \(Self.money(result.todayUnusedCents))，0点计入。\n已累计的跨月保留，补记旧账会重算。")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if result.shortfallCents > 0 {
+                    Text("累计已用完，未覆盖支出会从以后的日常额度中扣除。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundColor(Color(red: 0.16, green: 0.30, blue: 0.21))
+            .background(Color(red: 0.88, green: 0.94, blue: 0.87), in: RoundedRectangle(cornerRadius: 22))
+
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Label("存款", systemImage: "lock.shield")
+                        .font(.subheadline.weight(.medium))
+                    Text(incomeSavings.error != nil ? "暂不可用" : (incomeSavings.lastIncomeDay == nil && incomeSavings.pendingDaysCount > 0 ? "待更新" : Self.money(incomeSavings.totalSavedCents)))
+                        .font(.system(size: 23, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .accessibilityIdentifier("incomeSavingsAmount")
+                    Text("启用后收入的50%")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    if incomeSavings.pendingDaysCount > 0 {
+                        Text("部分收益尚未更新")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    if let message = incomeSavings.error {
+                        Text(message).font(.caption2).foregroundColor(.red)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, minHeight: 145, alignment: .topLeading)
+                .background(Color.SecondaryBackground, in: RoundedRectangle(cornerRadius: 20))
+
+                VStack(alignment: .leading, spacing: 9) {
+                    Label("固定支出", systemImage: "house")
+                        .font(.subheadline.weight(.medium))
+                    Text(Self.money(budgetStore.fixedRemainingCents))
+                        .font(.system(size: 23, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .accessibilityIdentifier("fixedBudgetRemainingAmount")
+                    Text("本月预算 ¥3,100")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Text("已记 \(Self.money(budgetStore.fixedSpentCents))")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text("房租·水电·话费·社保")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, minHeight: 145, alignment: .topLeading)
+                .background(Color.SecondaryBackground, in: RoundedRectangle(cornerRadius: 20))
+            }
+        }
+    }
+
     private func detailsCard(_ result: DailyAllowanceResult) -> some View {
         let spent = result.eligibleExpensesBeforeTodayCents + result.eligibleExpensesTodayCents
         let remaining = Int64(monthlyBudgetCents) - spent
@@ -240,8 +276,8 @@ struct DailyAllowanceView: View {
             detailRow("本月日常预算", Self.money(Int64(monthlyBudgetCents)))
             detailRow("本月日常已花", Self.money(spent))
             Divider()
-            detailRow(remaining < 0 ? "本月已超支" : "本月日常剩余", Self.money(remaining.magnitude))
-            Text("还剩 \(result.daysRemainingIncludingToday) 天，没花完的额度会分配到后面的日子。")
+            detailRow(remaining < 0 ? "本月已超支" : "本月未花（含已省下）", Self.money(remaining.magnitude))
+            Text("还剩 \(result.daysRemainingIncludingToday) 天，没花完的日额度进入“省下来的”，不会再分给后面的日子。")
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -260,15 +296,16 @@ struct DailyAllowanceView: View {
     }
 
     private var calculationMessage: String {
-        guard case .success(let result) = snapshot else { return "请先检查账单中的日期和金额。" }
+        guard let savings = budgetStore.result else { return "请先检查账单和累计记录。" }
+        let result = savings.allowance
         return """
         本月日常预算：\(Self.money(monthlyBudgetCents))
         今天之前已花：\(Self.money(result.eligibleExpensesBeforeTodayCents))
         本月剩余天数：\(result.daysRemainingIncludingToday)天（含今天）
 
-        余下预算平均分给剩余天数，得到今天起始额度 \(Self.money(result.todayStartingCents))；再扣掉今天已花的 \(Self.money(result.eligibleExpensesTodayCents))。
+        扣除已分出的日额度后，把未分配预算平均分给剩余天数，得到今日额度 \(Self.money(result.todayStartingCents))，再扣今天已花。
 
-        明天额度按目前账单预估，今天继续记账后会更新。
+        每天0点结算前一天，累计不因跨月清零；补记或删除旧账会重算，超支先抵扣累计，最低显示0。未覆盖的缺口压缩未来日常额度。
         """
     }
 
@@ -290,7 +327,34 @@ struct DailyAllowanceView: View {
     }
 }
 
-private enum AllowanceDisplayError: Error { case invalidTransaction }
+@MainActor
+struct DailyAllowanceInlineBalance: View {
+    @ObservedObject private var store = DailyBudgetStore.shared
+    @Environment(\.managedObjectContext) private var context
+
+    var body: some View {
+        Group {
+            if let allowance = store.result?.allowance {
+                Text("今天还能花 \(money(allowance.todayRemainingCents))")
+                    .foregroundColor(allowance.todayRemainingCents < 0 ? .red : .secondary)
+            } else {
+                Text(store.error == nil ? "额度计算中…" : "额度暂不可用")
+                    .foregroundColor(.secondary)
+            }
+        }
+        .font(.system(size: 11, weight: .medium, design: .rounded))
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .accessibilityIdentifier("entryTodayRemainingAmount")
+        .onAppear { store.start(context: context) }
+    }
+
+    private func money(_ cents: Int64) -> String {
+        let sign = cents < 0 ? "−" : ""
+        return "\(sign)¥\(cents.magnitude / 100).\(String(format: "%02llu", cents.magnitude % 100))"
+    }
+}
 
 struct DailyAllowanceSettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -352,7 +416,7 @@ struct DailyAllowanceSettingsView: View {
         excludedCategories = categories.replacingOccurrences(of: "，", with: ",")
             .split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: ",")
-        WidgetCenter.shared.reloadTimelines(ofKind: "PersonalDailyAllowance")
+        DailyBudgetStore.shared.refresh()
         dismiss()
     }
 }

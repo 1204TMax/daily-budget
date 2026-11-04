@@ -1,0 +1,358 @@
+import Combine
+import Foundation
+
+@MainActor
+final class IncomeSavingsLedger: ObservableObject {
+    static let shared = IncomeSavingsLedger()
+    static let startDayKey = "dailySavingsStartDay"
+
+    @Published private(set) var totalSavedCents: Int64 = 0
+    @Published private(set) var lastIncomeDay: String?
+    @Published private(set) var pendingDaysCount = 0
+    @Published private(set) var error: String?
+
+    private struct Entry: Codable, Equatable {
+        let app: String
+        let dataDate: String
+        let amountCents: Int64
+
+        var key: String { "\(app)|\(dataDate)" }
+    }
+
+    private struct Cache: Codable {
+        var version: Int
+        var entries: [Entry]
+        var backfillCursorDay: String?
+    }
+
+    private let fileURL: URL?
+    private let defaults: UserDefaults
+    private var cache: Cache?
+    private var storageError: String?
+    private var startDayError: String?
+    private var transientError: String?
+
+    init(fileURL: URL? = nil, userDefaults: UserDefaults = .standard, now: Date = Date()) {
+        self.fileURL = fileURL ?? Self.defaultFileURL()
+        defaults = userDefaults
+        loadCache()
+        refresh(now: now)
+    }
+
+    /// Recomputes the visible total and pending count from the saved source-day entries.
+    func refresh(now: Date = Date()) {
+        guard let cache, storageError == nil else {
+            totalSavedCents = 0
+            lastIncomeDay = nil
+            pendingDaysCount = 0
+            publishError()
+            return
+        }
+        guard let range = validRange(now: now) else {
+            totalSavedCents = 0
+            lastIncomeDay = nil
+            pendingDaysCount = 0
+            publishError()
+            return
+        }
+
+        let entries = cache.entries.filter { $0.dataDate >= range.start && $0.dataDate <= range.today }
+        do {
+            totalSavedCents = try Self.total(entries)
+            lastIncomeDay = entries.map(\.dataDate).max()
+            let storedKeys = Set(entries.map(\.key))
+            pendingDaysCount = Self.days(from: range.start, through: range.today).reduce(into: 0) { count, day in
+                if !HubIncomeApp.allCases.allSatisfy({ storedKeys.contains("\($0.rawValue)|\(day)") }) {
+                    count += 1
+                }
+            }
+            publishError()
+        } catch {
+            totalSavedCents = 0
+            lastIncomeDay = nil
+            transientError = "收益金额超出安全范围，未能重新计算存款累计。"
+            publishError()
+        }
+    }
+
+    /// Stores only a valid published proceeds value, keyed by app and its source dataDate.
+    /// Repeated reports replace that key, so a correction cannot be counted twice.
+    @discardableResult
+    func record(report: HubIncomeReport, now: Date = Date()) -> Bool {
+        guard report.state == .reported else {
+            refresh(now: now)
+            return false
+        }
+        guard let dataDate = report.dataDate, let value = report.value else {
+            transientError = "已发布收益缺少有效日期或金额，未计入存款。"
+            refresh(now: now)
+            return false
+        }
+        guard let range = validRange(now: now) else {
+            refresh(now: now)
+            return false
+        }
+        guard Self.isValidDay(dataDate), dataDate >= range.start, dataDate <= range.today else {
+            refresh(now: now)
+            return false
+        }
+        guard storageError == nil, let current = cache, fileURL != nil else {
+            publishError()
+            return false
+        }
+
+        do {
+            let entry = Entry(app: report.app.rawValue, dataDate: dataDate, amountCents: try Self.amountCents(value))
+            var next = current
+            if let index = next.entries.firstIndex(where: { $0.key == entry.key }) {
+                next.entries[index] = entry
+            } else {
+                next.entries.append(entry)
+            }
+            next.entries.sort {
+                if $0.dataDate != $1.dataDate { return $0.dataDate < $1.dataDate }
+                return $0.app < $1.app
+            }
+            try persist(next)
+            cache = next
+            transientError = nil
+            refresh(now: now)
+            return true
+        } catch {
+            transientError = "收益存款记录未能保存，原记录已保留，请稍后重试。"
+            publishError()
+            return false
+        }
+    }
+
+    /// Returns up to eight source days: the three most recent days plus a rotating
+    /// batch of older days still missing at least one app report.
+    func backfillDates(now: Date = Date()) -> [String] {
+        guard storageError == nil, let current = cache else {
+            publishError()
+            return []
+        }
+        guard let range = validRange(now: now) else { return [] }
+
+        let allDays = Self.days(from: range.start, through: range.today)
+        let recentDays = Array(allDays.suffix(3))
+        let olderDays = Array(allDays.dropLast(recentDays.count))
+        guard !olderDays.isEmpty else { return recentDays }
+
+        let oldKeys = Set(current.entries.map(\.key))
+        let cursor = current.backfillCursorDay.flatMap { day in
+            olderDays.firstIndex(where: { $0 >= day })
+        } ?? 0
+        let orderedOlderDays = Array(olderDays[cursor...]) + Array(olderDays[..<cursor])
+        let olderCapacity = max(0, 8 - recentDays.count)
+        var selectedOlder: [String] = []
+        var nextCursor = olderDays.first
+
+        if olderCapacity > 0 {
+            for day in orderedOlderDays {
+                nextCursor = Self.nextDay(after: day) ?? olderDays.first
+                let complete = HubIncomeApp.allCases.allSatisfy { oldKeys.contains("\($0.rawValue)|\(day)") }
+                if !complete {
+                    selectedOlder.append(day)
+                    if selectedOlder.count == olderCapacity { break }
+                }
+            }
+        }
+
+        var next = current
+        next.backfillCursorDay = nextCursor
+        if next.backfillCursorDay != current.backfillCursorDay {
+            do {
+                try persist(next)
+                cache = next
+                transientError = nil
+            } catch {
+                transientError = "收益补取进度未能保存，原记录已保留。"
+                publishError()
+                return []
+            }
+        }
+        refresh(now: now)
+        return (selectedOlder + recentDays).prefix(8).map { $0 }
+    }
+
+    func beginRefresh(now: Date = Date()) {
+        transientError = nil
+        refresh(now: now)
+    }
+
+    func noteRefreshFailure() {
+        transientError = "部分历史收益日报暂时无法补取，待更新日期会保留并在后续刷新时重试。"
+        publishError()
+    }
+
+    private func loadCache() {
+        guard let fileURL else {
+            storageError = "无法定位收益存款记录文件，原记录未修改。"
+            publishError()
+            return
+        }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            cache = Cache(version: 1, entries: [], backfillCursorDay: nil)
+            return
+        }
+        do {
+            let data = try Data(contentsOf: fileURL)
+            let loaded = try JSONDecoder().decode(Cache.self, from: data)
+            guard Self.isValidCache(loaded) else { throw LedgerError.invalidCache }
+            cache = loaded
+        } catch {
+            cache = nil
+            storageError = "收益存款记录无法读取，原文件已保留，未覆盖。"
+            publishError()
+        }
+    }
+
+    private func persist(_ value: Cache) throws {
+        guard let fileURL else { throw LedgerError.storageUnavailable }
+        let directory = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(value)
+        try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+
+    private func validRange(now: Date) -> (start: String, today: String)? {
+        let today = Self.dayKey(now)
+        guard let start = defaults.string(forKey: Self.startDayKey), Self.isValidDay(start), start <= today else {
+            startDayError = "存款起算日尚未设置或无效，暂未累计收益。"
+            publishError()
+            return nil
+        }
+        startDayError = nil
+        publishError()
+        return (start, today)
+    }
+
+    private func publishError() {
+        error = storageError ?? transientError ?? startDayError
+    }
+
+    private static func defaultFileURL() -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("IncomeSavingsLedger.json", isDirectory: false)
+    }
+
+    private static func isValidCache(_ cache: Cache) -> Bool {
+        guard cache.version == 1,
+              cache.entries.allSatisfy({
+                  HubIncomeApp(rawValue: $0.app) != nil && isValidDay($0.dataDate)
+              }),
+              Set(cache.entries.map(\.key)).count == cache.entries.count else { return false }
+        return cache.backfillCursorDay.map(isValidDay) ?? true
+    }
+
+    private static func amountCents(_ value: Decimal) throws -> Int64 {
+        let number = NSDecimalNumber(decimal: value)
+        guard number != NSDecimalNumber.notANumber, number.doubleValue.isFinite else {
+            throw LedgerError.invalidAmount
+        }
+        var input = value
+        var scaled = Decimal()
+        let multiplyResult = NSDecimalMultiplyByPowerOf10(&scaled, &input, 2, .plain)
+        guard multiplyResult != .overflow && multiplyResult != .underflow else {
+            throw LedgerError.invalidAmount
+        }
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &scaled, 0, .plain)
+        let cents = NSDecimalNumber(decimal: rounded)
+        guard cents.compare(NSDecimalNumber(value: Int64.min)) != .orderedAscending,
+              cents.compare(NSDecimalNumber(value: Int64.max)) != .orderedDescending else {
+            throw LedgerError.invalidAmount
+        }
+        return cents.int64Value
+    }
+
+    private static func total(_ entries: [Entry]) throws -> Int64 {
+        var total: Int64 = 0
+        let grouped = Dictionary(grouping: entries, by: \.dataDate)
+        for day in grouped.keys.sorted() {
+            var dailyIncome: Int64 = 0
+            for entry in grouped[day] ?? [] {
+                let next = dailyIncome.addingReportingOverflow(entry.amountCents)
+                guard !next.overflow else { throw LedgerError.arithmeticOverflow }
+                dailyIncome = next.partialValue
+            }
+            // Combine both apps for the source day first, then split once so odd
+            // cents from separate apps are not independently discarded.
+            let next = total.addingReportingOverflow(dailyIncome / 2)
+            guard !next.overflow else { throw LedgerError.arithmeticOverflow }
+            total = next.partialValue
+        }
+        return max(0, total)
+    }
+
+    private static func isValidDay(_ value: String) -> Bool {
+        guard let parts = dayParts(value), parts.year >= 1, parts.month >= 1, parts.month <= 12, parts.day >= 1 else {
+            return false
+        }
+        let leapYear = parts.year % 4 == 0 && (parts.year % 100 != 0 || parts.year % 400 == 0)
+        let monthLengths = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        return parts.day <= monthLengths[parts.month - 1]
+    }
+
+    private static func dayKey(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    private static func date(for day: String) -> Date? {
+        guard let dateParts = dayParts(day), isValidDay(day) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        var components = DateComponents()
+        components.year = dateParts.year
+        components.month = dateParts.month
+        components.day = dateParts.day
+        components.hour = 12
+        components.timeZone = calendar.timeZone
+        guard let result = calendar.date(from: components), dayKey(result) == day else { return nil }
+        return result
+    }
+
+    private static func dayParts(_ value: String) -> (year: Int, month: Int, day: Int)? {
+        let parts = value.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              parts.allSatisfy({ $0.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }),
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
+        return (year, month, day)
+    }
+
+    private static func days(from start: String, through end: String) -> [String] {
+        guard let first = date(for: start), let last = date(for: end), start <= end else { return [] }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        var result: [String] = []
+        var cursor = first
+        while dayKey(cursor) <= dayKey(last) {
+            result.append(dayKey(cursor))
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = next
+        }
+        return result
+    }
+
+    private static func nextDay(after day: String) -> String? {
+        guard let date = date(for: day) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        guard let next = calendar.date(byAdding: .day, value: 1, to: date) else { return nil }
+        return dayKey(next)
+    }
+
+    private enum LedgerError: Error {
+        case invalidCache
+        case storageUnavailable
+        case invalidAmount
+        case arithmeticOverflow
+    }
+}

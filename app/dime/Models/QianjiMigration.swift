@@ -210,7 +210,7 @@ public final class QianjiMigration: ObservableObject {
             status = "正在同步分类目录并保存账单。"
 
             let catalog = QianjiCategoryCatalog.shared
-            try catalog.apply(snapshot: plan.package.catalog, context: context)
+            try catalog.apply(snapshot: plan.package.catalog, context: context, refreshHistoryUsage: false)
 
             let selectionToRestore = catalog.selectedBookID
             guard catalog.selectBook(id: plan.package.primaryBookID) else {
@@ -219,6 +219,7 @@ public final class QianjiMigration: ObservableObject {
             defer { _ = catalog.selectBook(id: selectionToRestore) }
 
             let report = try commit(plan: plan, context: context)
+            _ = catalog.refreshUsage(context: context)
             status = "导入完成：新记录 \(report.new) 条，更新 \(report.updated) 条，已有 \(report.existing) 条。"
             error = nil
             return report
