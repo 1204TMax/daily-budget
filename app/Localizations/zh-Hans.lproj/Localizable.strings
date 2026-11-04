@@ -1,0 +1,311 @@
+/*
+  Localizable.strings
+  dime
+
+  Created by Rafael Soh on 6/3/23.
+
+*/
+
+/* 简体中文本地化，供个人使用。 */
+
+// welcome sheet
+
+"dime_name" = "每日预算";
+"welcome_header_1" = "记录每一笔收支";
+"welcome_subtitle_1" = "简单直接地添加新记录";
+"welcome_header_2" = "分析开支";
+"welcome_subtitle_2" = "从不同时间段的支出中发现规律";
+"welcome_header_3" = "按预算安排支出";
+"welcome_subtitle_3" = "按类别和周期设定目标，控制支出";
+"Get Started" = "开始使用";
+
+// categories
+
+"Categories" = "分类";
+"no_income_categories" = "未找到收入分类，点击“新建”按钮添加";
+"no_expense_categories" = "未找到支出分类，点击“新建”按钮添加";
+"Suggestions Hidden" = "已隐藏建议";
+"Successfully Edited" = "修改成功";
+"INCOME CATEGORIES" = "收入分类";
+"EXPENSE CATEGORIES" = "支出分类";
+"SUGGESTED" = "推荐";
+"Income Category" = "收入分类";
+"Expense Category" = "支出分类";
+"New" = "新建";
+"Expense" = "支出";
+"Income" = "收入";
+"Delete" = "删除";
+"Cancel" = "取消";
+"Delete '%@'?" = "确定删除“%@”吗？";
+"This action cannot be undone, and all %@ transactions would be deleted." = "此操作无法撤销，所有 %@ 笔交易都会被删除。";
+"Category Name" = "分类名称";
+"Missing Name" = "缺少名称";
+"Missing Emoji" = "缺少表情符号";
+"Incomplete Entry" = "记录未完成";
+"Missing Information" = "缺少信息";
+"This action cannot be undone." = "此操作无法撤销。";
+"Duplicate Found" = "发现重复项";
+"Please Edit Accordingly" = "请相应修改";
+"Please Change Emoji" = "请更换表情符号";
+"Please Change Name" = "请更改名称";
+"Food" = "三餐";
+"Transport" = "交通";
+"Rent" = "住房";
+"Subscriptions" = "订阅服务";
+"Groceries" = "日用品";
+"Family" = "父母";
+"Utilities" = "水电煤";
+"Fashion" = "服饰";
+"Healthcare" = "医疗";
+"Pets" = "宠物";
+"Sneakers" = "运动鞋";
+"Gifts" = "礼物";
+"Paycheck" = "工资";
+"Allowance" = "零花钱";
+"Part-Time" = "兼职";
+"Investments" = "投资";
+"Tips" = "小费";
+"Successfully Added" = "添加成功";
+
+// new transaction page
+"Today, %@" = "今天，%@";
+"Add Note" = "添加备注";
+"Category" = "分类";
+"none" = "无";
+"daily" = "每天";
+"weekly" = "每周";
+"monthly" = "每月";
+"custom" = "自定义";
+"Custom Interval" = "自定义周期";
+"Repeats every" = "重复间隔";
+"days" = "天";
+"weeks" = "周";
+"months" = "个月";
+"Edit" = "编辑";
+"Delete Expense?" = "确定删除这笔支出吗？";
+"Missing Amount" = "缺少金额";
+"Missing Category" = "缺少分类";
+"transaction-view-income-picker" = "收入";
+
+// log view
+"Your Log is Empty" = "还没有记账记录";
+"Press the plus button to add your first entry" = "点击加号添加第一笔记录";
+"Search entry by note" = "按备注搜索记录";
+"all entries" = "所有记录";
+"by type" = "按类型";
+"by day" = "按日";
+"by week" = "按周";
+"by month" = "按月";
+"by category" = "按分类";
+"recurring" = "定期重复";
+"filter-tag-type" = "按类型";
+"filter-tag-day" = "按日";
+"filter-tag-category" = "按分类";
+"filter-tag-week" = "按周";
+"filter-tag-month" = "按月";
+"filter-tag-recurring" = "定期重复";
+"filter-picker-income" = "收入";
+"filter-tag-upcoming" = "即将发生";
+"Total Spent" = "总支出";
+"Total Income" = "总收入";
+"Net Total" = "收支净额";
+"Net total" = "收支净额";
+"Spent" = "已支出";
+"Earned" = "已收入";
+"today" = "今天";
+"this week" = "本周";
+"this month" = "本月";
+"this year" = "今年";
+"No entries found." = "没有找到记录。";
+"Try a different search query!" = "试试其他搜索词！";
+"yesterday" = "昨天";
+
+
+// insights
+"Insights" = "统计";
+"Analyse Your Expenditure" = "分析你的支出";
+"As transactions start piling up" = "随着交易记录逐渐增多";
+"Expenses" = "支出";
+"SPENT/DAY" = "日支出";
+"INCOME/DAY" = "日收入";
+"SPENT/MTH" = "月支出";
+"INCOME/MTH" = "月收入";
+"AVG/DAY" = "日均";
+"AVG/MTH" = "月均";
+"That's all, buddy." = "已经到底啦。";
+"Into the unknown." = "暂时还没有数据。";
+"week" = "周";
+"month" = "月";
+"year" = "年";
+"Jan" = "1月";
+"Apr" = "4月";
+"Jul" = "7月";
+"Oct" = "10月";
+
+// budgets
+"Budgets" = "预算";
+"Budget Your Finances" = "规划你的收支预算";
+"Link budgets to categories and set appropriate expenditure goals" = "将预算关联到分类，并设定合适的支出目标";
+"No Budgets Found" = "没有预算";
+"Add your first budget today!" = "立即添加第一份预算！";
+"category budget" = "分类预算";
+"overall budget" = "总预算";
+"new" = "新建";
+"New Budget" = "新建预算";
+"Overall Budget" = "总预算";
+"Select a category" = "选择分类";
+"Begin by linking this budget to an existing category." = "先将这份预算关联到已有分类。";
+"Choose a time frame" = "选择预算周期";
+"The budget will periodically refresh according to your preference." = "预算会按你选择的周期自动刷新。";
+"Continue" = "继续";
+"Pick a start date" = "选择开始日期";
+"Daily" = "每天";
+"Weekly" = "每周";
+"Monthly" = "每月";
+"Yearly" = "每年";
+"Which day of the %@ do you want your budget to start from?" = "你希望预算从%@的哪一天开始？";
+"weekNewBudget" = "一周";
+"monthNewBudget" = "一个月";
+"yearNewBudget" = "一年";
+"Sunday" = "星期日";
+"Monday" = "星期一";
+"Tuesday" = "星期二";
+"Wednesday" = "星期三";
+"Thursday" = "星期四";
+"Friday" = "星期五";
+"Saturday" = "星期六";
+"Start of month" = "月初";
+"%@ of month" = "每月第 %@ 天";
+"Set budget amount" = "设置预算金额";
+"Feel free to edit this in the future." = "之后也可以随时修改。";
+"%@ SPENT" = "%@ 已支出";
+"left %@" = "剩余 %@";
+"over %@" = "超出 %@";
+"left today" = "今日剩余";
+"left on %@" = "截至 %@ 剩余";
+"over today" = "今日超支";
+"over on %@" = "截至 %@ 超支";
+"left this week" = "本周剩余";
+"over this week" = "本周超支";
+"left each day" = "每日剩余";
+"left this month" = "本月剩余";
+"over this month" = "本月超支";
+"left this year" = "今年剩余";
+"over this year" = "今年超支";
+"%lldd left" = "还剩 %lld 天";
+"%lldh left" = "还剩 %lld 小时";
+"%@ • %@ spent" = "%@ • %@ 已支出";
+"Back" = "返回";
+"Delete the '%@' budget?" = "确定删除“%@”预算吗？";
+"OVERALL SPENT: %@" = "总支出：%@";
+"Delete your overall budget?" = "确定删除总预算吗？";
+
+// Settings
+"Settings" = "设置";
+"GENERAL" = "常规";
+"DATA" = "数据";
+"OTHERS" = "其他";
+"Appearance" = "外观";
+"Start of Week" = "每周起始日";
+"Notifications" = "通知";
+"Currency" = "货币";
+"Number Entry" = "数字输入";
+"Authentication" = "身份验证";
+"Income Tracking" = "收入记录";
+"Display Cents" = "显示小数";
+"iCloud Sync" = "iCloud 同步";
+"Export Data" = "导出数据";
+"Erase Data" = "清除数据";
+"Animated Charts" = "动态图表";
+"Feature Lab" = "实验功能";
+"Tip Jar" = "打赏";
+"Report Bug" = "报告问题";
+"Rate on App Store" = "在 App Store 评分";
+"Share with Friends" = "分享给朋友";
+"Follow Dime on Twitter" = "在 Twitter 上关注 Dime";
+"Follow Rafael on Instagram" = "在 Instagram 上关注 Rafael";
+"Light" = "浅色";
+"Dark" = "深色";
+"System" = "跟随系统";
+"Mornings" = "早晨";
+"Evenings" = "晚上";
+"Custom" = "自定义";
+"Off" = "关闭";
+"On" = "开启";
+"Type 1" = "类型 1";
+"Type 2" = "类型 2";
+"Close and reload app for change to take effect." = "关闭并重新打开应用后，更改才会生效。";
+"Enable Notifications" = "开启通知";
+"Every morning (8:00 AM)" = "每天早上（上午 8:00）";
+"Every evening (8:00 PM)" = "每天晚上（下午 8:00）";
+"Custom Time" = "自定义时间";
+"Currencies" = "货币列表";
+"Number Entry Method" = "数字输入方式";
+"\"Pre-dotted\"" = "「预置小数点」";
+"If you're too lazy to add a decimal point, I gotchu covered." = "如果你不想手动输入小数点，这个选项可以帮你。";
+"\"Cent-less\"" = "「整数输入」";
+"If your transactions usually amount to whole numbers - this one is for you." = "如果你的交易金额通常是整数，这个选项正适合你。";
+"Enable Sync" = "开启同步";
+"Permanently Delete Everythin'" = "永久删除所有数据";
+"This action would delete all existing transactions, categories, and budgets, and cannot be undone." = "此操作会删除所有现有交易、分类和预算，且无法撤销。";
+"Danger Zone" = "危险操作";
+"This action genuinely cannot be undone. Long press to confirm." = "此操作确实无法撤销。长按以确认。";
+"Delete Literally Everything" = "彻底删除所有数据";
+"Back Out" = "取消操作";
+"Celebrate Expenses" = "支出后庆祝";
+"Show Line Graph" = "显示折线图";
+"Budget Rows" = "预算行";
+"Experimental features - proceed with caution." = "实验性功能，请谨慎使用。";
+"Replace Time Label" = "用分类替换时间标签";
+"Swaps the time label of each transaction with its category name. However, if you do not manually input a note for each transaction - in which case the note is the category name by default - duplicate text will appear." = "将每笔交易的时间标签替换为分类名称。如果没有手动填写备注（默认备注就是分类名称），就会出现重复文字。";
+"Keep the streak going!" = "继续保持连续记账！";
+"Remember to input your expenses today." = "记得记录今天的支出。";
+"Loading" = "正在加载";
+"Unable to load tip options, please try again later 🥲" = "暂时无法加载打赏选项，请稍后重试 🥲";
+"Hey! Dime was built by a solo student developer, and is intended to be completely free-of-charge, with no paywalls or ads. If you enjoy using Dime and want to support development, please consider a small tip." = "你好！Dime 由一位学生开发者独立制作，完全免费，没有付费墙或广告。如果你喜欢 Dime 并想支持开发，欢迎小额打赏。";
+"Tip failed to go through, please try again!" = "打赏未完成，请重试！";
+"Thanks a million, %@ Rafael" = "非常感谢你，%@！——Rafael";
+"Have a great day ahead!" = "祝你今天愉快！";
+"Version %@ (%@)" = "版本 %@（%@）";
+"Made with ❤️ by %@ from 🇸🇬" = "来自新加坡 🇸🇬，由 %@ 用 ❤️ 制作";
+"☕ Coffee-Sized Tip" = "☕ 咖啡价位的打赏";
+"🌮 Taco-Sized Tip" = "🌮 塔可价位的打赏";
+"🍕 Pizza-Sized Tip" = "🍕 披萨价位的打赏";
+
+// Widgets
+
+// Labels
+"Recent Transactions" = "最近交易";
+"View your latest expenses." = "查看最近的支出。";
+"Analyse your expenditure breakdowns over various time periods." = "查看不同时间段的支出构成。";
+"Monitor how you are sticking to your overall budgets." = "查看总预算的执行情况。";
+"Budget" = "预算";
+"Monitor how you are sticking to your budgets." = "查看预算的执行情况。";
+"New Expense" = "新增支出";
+"A convenient button to log new purchases." = "快速记录新支出的便捷按钮。";
+
+"%lld%% spent" = "已支出 %lld%%";
+"NO RECENT EXPENSES" = "最近没有支出";
+"RECENT EXPENSES" = "最近支出";
+"in %@" = "在%@";
+"net" = "净额";
+"earned" = "收入";
+"spent" = "支出";
+"Time Period" = "时间范围";
+"NO TRANSACTIONS\n%@" = "暂无交易\n%@";
+"THIS WEEK" = "本周";
+"THIS MONTH" = "本月";
+"THIS YEAR" = "今年";
+"EARNED " = "收入 ";
+"SPENT " = "支出 ";
+"ADD OVERALL BUDGET" = "添加总预算";
+"Percent Spent" = "支出百分比";
+"Create your overall budget in the app" = "请在应用中创建总预算";
+"ADD BUDGET" = "添加预算";
+"over" = "超支";
+"SPENT: %@" = "已支出：%@";
+"Select budget in widget options" = "请在小组件选项中选择预算";
+"Budget no longer exists - please select new budget from widget options." = "该预算已不存在，请在小组件选项中重新选择。";
+"left" = "剩余";
+"SELECT BUDGET" = "选择预算";
+"SELECT BUDGET IN WIDGET OPTIONS" = "请在小组件选项中选择预算";

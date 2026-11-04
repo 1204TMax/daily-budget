@@ -11,12 +11,7 @@ import WidgetKit
 @main
 struct DimeWidgets: WidgetBundle {
     var body: some Widget {
-        RecentExpenditureWidget()
-        InsightsWidget()
-        BudgetWidget()
-        LockBudgetWidget()
-        MainBudgetWidget()
+        DailyAllowanceWidget()
         NewExpenseWidget()
-//        TemplateTransactionWidget()
     }
 }

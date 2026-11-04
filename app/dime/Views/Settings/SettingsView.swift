@@ -6,6 +6,7 @@
 //
 
 import Combine
+import CoreData
 import ConfettiSwiftUI
 import Foundation
 import StoreKit
@@ -16,7 +17,7 @@ import WidgetKit
 struct SettingsView: View {
   @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
-  @AppStorage("colourScheme", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var colourScheme: Int = 0
   var colourSchemeString: String {
     if colourScheme == 1 {
@@ -28,7 +29,7 @@ struct SettingsView: View {
     }
   }
 
-  @AppStorage("activeIcon", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("activeIcon", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var activeIcon: String = "AppIcon"
   var appIconString: String {
     if activeIcon == "AppIcon1" {
@@ -42,7 +43,7 @@ struct SettingsView: View {
     }
   }
 
-  @AppStorage("firstWeekday", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("firstWeekday", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var firstWeekday: Int = 1
   var firstWeekdayString: String {
     if firstWeekday == 1 {
@@ -52,9 +53,9 @@ struct SettingsView: View {
     }
   }
 
-  @AppStorage("showNotifications", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("showNotifications", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var showNotifications: Bool = false
-  @AppStorage("notificationOption", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("notificationOption", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var option: Int = 1
   var notificationString: String {
     if showNotifications {
@@ -73,20 +74,12 @@ struct SettingsView: View {
   @EnvironmentObject var appLockVM: AppLockViewModel
   @Namespace var animation
 
-  var iCloudString: String {
-    if NSUbiquitousKeyValueStore.default.bool(forKey: "icloud_sync") {
-      return String(localized: "On")
-    } else {
-      return String(localized: "Off")
-    }
-  }
-
   @Environment(\.openURL) var openURL
   let supportEmail = SupportEmail(toAddress: "rafasohhh@gmail.com", subject: "Support Email")
   let featureRequestEmail = SupportEmail(
     toAddress: "rafasohhh@gmail.com", subject: "Feature Request")
 
-  @AppStorage("numberEntryType", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("numberEntryType", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var numberEntryType: Int = 2
 
   var numberEntryString: String {
@@ -97,23 +90,23 @@ struct SettingsView: View {
     }
   }
 
-  @AppStorage("showCents", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("showCents", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var showCents: Bool = true
 
-  @AppStorage("animated", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime")) var animated:
+  @AppStorage("animated", store: UserDefaults(suiteName: "com.example.personalbudget")) var animated:
     Bool = true
 
-  @AppStorage("currency", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime")) var currency:
-    String = Locale.current.currencyCode!
+  @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency:
+    String = (Locale.current.currencyCode ?? "CNY")
 
-  @AppStorage("incomeTracking", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("incomeTracking", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var incomeTracking: Bool = true
     
-  @AppStorage("showExpenseOrIncomeSign", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("showExpenseOrIncomeSign", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var showExpenseOrIncomeSign: Bool = true
 
   @AppStorage(
-    "showUpcomingTransactions", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+    "showUpcomingTransactions", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var showUpcoming: Bool = true
 
   var upcomingString: String {
@@ -124,7 +117,7 @@ struct SettingsView: View {
     }
   }
 
-    @AppStorage("haptics", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+    @AppStorage("haptics", store: UserDefaults(suiteName: "com.example.personalbudget"))
     var hapticType: Int = 1
 
     var hapticString: String {
@@ -142,6 +135,7 @@ struct SettingsView: View {
   @State var showTipJarMenu = false
   @State var showImportGuide = false
   @State var showUpdate: Bool = false
+  @State private var exportError: String?
 
   @EnvironmentObject var tabBarManager: TabBarManager
 
@@ -180,11 +174,9 @@ struct SettingsView: View {
                   optionalText: notificationString)
               }
 
-              NavigationLink(destination: SettingsCurrencyView()) {
-                SettingsRowView(
-                  systemImage: "coloncurrencysign.square.fill", title: "Currency", colour: 103,
-                  optionalText: currency)
-              }
+              SettingsRowView(
+                systemImage: "coloncurrencysign.square.fill", title: "记账币种", colour: 103,
+                optionalText: "人民币 CNY")
 
               NavigationLink(
                 destination: SettingsNumberEntryView()
@@ -217,9 +209,9 @@ struct SettingsView: View {
                   incomeTracking.toggle()
 
                   if !incomeTracking {
-                    UserDefaults(suiteName: "group.com.rafaelsoh.dime")!.set(
+                    UserDefaults(suiteName: "com.example.personalbudget")!.set(
                       false, forKey: "insightsViewIncomeFiltering")
-                    UserDefaults(suiteName: "group.com.rafaelsoh.dime")!.set(
+                    UserDefaults(suiteName: "com.example.personalbudget")!.set(
                       3, forKey: "logInsightsType")
                   }
                 })
@@ -334,11 +326,9 @@ struct SettingsView: View {
                   systemImage: "rectangle.grid.2x2.fill", title: "Categories", colour: 110)
               }
 
-              NavigationLink(destination: SettingsCloudView()) {
-                SettingsRowView(
-                  systemImage: "icloud.fill", title: "iCloud Sync", colour: 111,
-                  optionalText: iCloudString)
-              }
+              SettingsRowView(
+                systemImage: "externaldrive.fill", title: "账单存储", colour: 111,
+                optionalText: "保存在本机")
 
               //
               //                            NavigationLink(destination: SettingsQuickAddWidgetView()) {
@@ -388,12 +378,6 @@ struct SettingsView: View {
 
               NavigationLink(destination: SettingsGoofyView()) {
                 SettingsRowView(systemImage: "flame.fill", title: "Feature Lab", colour: 122)
-              }
-
-              Button {
-                showTipJarMenu = true
-              } label: {
-                SettingsRowView(systemImage: "heart.fill", title: "Tip Jar", colour: 123)
               }
 
               Button {
@@ -494,6 +478,14 @@ struct SettingsView: View {
       .fullScreenCover(isPresented: $showImportGuide) {
         ImportDataView()
       }
+      .alert("导出未完成", isPresented: Binding(
+        get: { exportError != nil },
+        set: { if !$0 { exportError = nil } }
+      )) {
+        Button("知道了", role: .cancel) { exportError = nil }
+      } message: {
+        Text(exportError ?? "请稍后重试。")
+      }
     }
   }
 
@@ -559,47 +551,40 @@ struct SettingsView: View {
   }
 
   func exportData() {
-    let fetchRequest = dataController.fetchRequestForExport()
-    let transactions = dataController.results(for: fetchRequest)
-
-    let fileName = "export.csv"
-    let path = NSURL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(fileName)
-    var csvText = "Date,Note,Amount,Category,Type\n"
-
-    for transaction in transactions {
-      var string = transaction.wrappedNote
-      let type: String
-
-      if transaction.income {
-        type = "Income"
-      } else {
-        type = "Expense"
-      }
-
-      string.removeAll(where: { $0 == "," })
-
-      csvText +=
-        "\(transaction.wrappedDate),\(string),\(String(format: "%.2f", transaction.wrappedAmount)),\(transaction.category?.wrappedName ?? ""),\(type)\n"
-    }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS Z"
 
     do {
-      try csvText.write(to: path!, atomically: true, encoding: String.Encoding.utf8)
+      let transactions = try dataController.container.viewContext.fetch(dataController.fetchRequestForExport())
+      var rows = [["Date", "Note", "Amount", "Category", "Type"]]
+      for transaction in transactions {
+        guard let date = transaction.date, transaction.amount.isFinite else {
+          exportError = "有账单缺少有效日期或金额，请检查后重新导出。"
+          return
+        }
+        rows.append([
+          formatter.string(from: date),
+          transaction.wrappedNote,
+          String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), transaction.wrappedAmount),
+          transaction.category?.wrappedName ?? "",
+          transaction.income ? "Income" : "Expense"
+        ])
+      }
+      let csv = LedgerCSV.encode(rows: rows)
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent("每日预算-账单导出.csv")
+      try csv.write(to: url, atomically: true, encoding: .utf8)
+      let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+      let scene = UIApplication.shared.connectedScenes.first { $0.activationState == .foregroundActive }
+      if let windowScene = scene as? UIWindowScene {
+        windowScene.keyWindow?.rootViewController?.present(activity, animated: true)
+      }
     } catch {
-      print("\(error)")
-    }
-
-    var filesToShare = [Any]()
-    filesToShare.append(path!)
-
-    let av = UIActivityViewController(activityItems: filesToShare, applicationActivities: nil)
-
-    let allScenes = UIApplication.shared.connectedScenes
-    let scene = allScenes.first { $0.activationState == .foregroundActive }
-
-    if let windowScene = scene as? UIWindowScene {
-      windowScene.keyWindow?.rootViewController?.present(av, animated: true, completion: nil)
+      exportError = "账单导出失败，请检查设备空间后重试。原账单仍保存在本机。"
     }
   }
+
 }
 
 struct TipJarAlert: View {
@@ -609,7 +594,7 @@ struct TipJarAlert: View {
 
   @State private var offset: CGFloat = 0
 
-  @AppStorage("bottomEdge", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("bottomEdge", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var bottomEdge: Double = 15
 
   @State var opacity = 0.0
@@ -824,11 +809,11 @@ struct ProductView: View {
   }
 
   func getText(_ string: String) -> String {
-    if string == "com.rafaelsoh.dime.smalltip" {
+    if string == "com.example.personalbudget.smalltip" {
       return String(localized: "☕ Coffee-Sized Tip")
-    } else if string == "com.rafaelsoh.dime.mediumtip" {
+    } else if string == "com.example.personalbudget.mediumtip" {
       return String(localized: "🌮 Taco-Sized Tip")
-    } else if string == "com.rafaelsoh.dime.largetip" {
+    } else if string == "com.example.personalbudget.largetip" {
       return String(localized: "🍕 Pizza-Sized Tip")
     } else {
       return ""

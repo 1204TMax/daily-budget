@@ -5,6 +5,7 @@
 //  Created by Rafael Soh on 20/5/22.
 //
 
+import CoreData
 import ConfettiSwiftUI
 import Foundation
 import SwiftUI
@@ -34,7 +35,7 @@ struct HomeView: View {
     @Environment(\.managedObjectContext) var moc
     @EnvironmentObject var dataController: DataController
 
-    @State var currentTab = "Log"
+    @State var currentTab = "Today"
 
     var topEdge: CGFloat
     var bottomEdge: CGFloat
@@ -63,6 +64,15 @@ struct HomeView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $currentTab) {
+                DailyAllowanceView(
+                    topEdge: topEdge, bottomEdge: bottomEdge,
+                    onAdd: { launchAdd.toggle() },
+                    onShowLog: { currentTab = "Log" },
+                    onShowInsights: { currentTab = "Insights" }
+                )
+                .ignoresSafeArea(.all)
+                .tag("Today")
+
                 LogView(topEdge: topEdge, bottomEdge: bottomEdge, launchSearch: launchSearch)
                     .ignoresSafeArea(.all)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -144,6 +154,7 @@ struct HomeView: View {
         }
         .confettiCannon(counter: $counter, num: 50, openingAngle: Angle(degrees: 0), closingAngle: Angle(degrees: 360), radius: 200)
         .onAppear {
+            dataController.updateRecurringTransactions()
             if appLockVM.isAppLockEnabled && fromURL1 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     launchAdd.toggle()

@@ -1,5 +1,7 @@
 # Dime
 
+> 本分支为个人试用版「每日预算」，功能、数据边界和验证入口见 [PERSONAL_BUDGET.md](PERSONAL_BUDGET.md)。下文保留上游项目介绍，所附 App Store 链接属于原版 Dime，并非本分支的下载地址。
+
 <p align="center">
   <img src="./docs/assets/hero.png" width="451" style="max-width: 100%; height: auto;" />
 </p>

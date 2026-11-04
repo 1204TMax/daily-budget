@@ -5,6 +5,7 @@
 //  Created by Rafael Soh on 20/5/22.
 //
 
+import CoreData
 import Foundation
 import SwiftUI
 
@@ -24,8 +25,8 @@ struct CustomTabBar: View {
 
     var launchAdd: Bool
 
-    @AppStorage("confetti", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime")) var confetti: Bool = false
-    @AppStorage("firstTransactionViewLaunch", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime")) var firstLaunch: Bool = true
+    @AppStorage("confetti", store: UserDefaults(suiteName: "com.example.personalbudget")) var confetti: Bool = false
+    @AppStorage("firstTransactionViewLaunch", store: UserDefaults(suiteName: "com.example.personalbudget")) var firstLaunch: Bool = true
 
     @State var animate = false
 
@@ -35,9 +36,9 @@ struct CustomTabBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            TabButton(image: "Log", zoomed: isZoomed, currentTab: $currentTab)
+            TabButton(image: "Today", symbol: "sun.max", title: "今日", zoomed: isZoomed, currentTab: $currentTab)
 
-            TabButton(image: "Insights", zoomed: isZoomed, currentTab: $currentTab)
+            TabButton(image: "Log", title: "账单", zoomed: isZoomed, currentTab: $currentTab)
 
             ZStack {
                 RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.DarkBackground.opacity(0.6))
@@ -57,7 +58,10 @@ struct CustomTabBar: View {
                     addTransaction = true
 
                 } label: {
-                    Image(systemName: "plus")
+                    VStack(spacing: 2) {
+                        Image(systemName: "plus")
+                        Text("记账").font(.system(size: 10, weight: .medium))
+                    }
                 }
                 .buttonStyle(MyButtonStyle())
                 .padding(15)
@@ -71,9 +75,9 @@ struct CustomTabBar: View {
             }
             .accessibilityLabel("Add New Transaction")
 
-            TabButton(image: "Budget", zoomed: isZoomed, currentTab: $currentTab)
+            TabButton(image: "Budget", title: "预算", zoomed: isZoomed, currentTab: $currentTab)
 
-            TabButton(image: "Settings", zoomed: isZoomed, currentTab: $currentTab)
+            TabButton(image: "Settings", title: "设置", zoomed: isZoomed, currentTab: $currentTab)
         }
         .padding(.horizontal, 15)
         .padding(.bottom, bottomEdge - 10)
@@ -145,6 +149,8 @@ struct BouncyButton: ButtonStyle {
 
 struct TabButton: View {
     var image: String
+    var symbol: String? = nil
+    var title: String? = nil
     var zoomed: Bool
     @Binding var currentTab: String
 
@@ -154,16 +160,25 @@ struct TabButton: View {
                 currentTab = image
             }
         } label: {
-            Image(image)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: 28, maxHeight: 28)
-                .animation(.easeInOut(duration: 0.3), value: currentTab)
-                .frame(maxWidth: .infinity)
-                .foregroundColor(currentTab == image ? Color.DarkIcon : Color.GreyIcon)
+            VStack(spacing: 5) {
+                if let symbol = symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 24))
+                        .frame(width: 28, height: 28)
+                } else {
+                    Image(image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 28, height: 28)
+                }
+                Text(title ?? image).font(.system(size: 10, weight: .medium))
+            }
+            .animation(.easeInOut(duration: 0.3), value: currentTab)
+            .frame(maxWidth: .infinity)
+            .foregroundColor(currentTab == image ? Color.DarkIcon : Color.GreyIcon)
         }
         .buttonStyle(BouncyButton(duration: 0.3, scale: 0.6))
-        .accessibilityLabel("\(image) tab")
+        .accessibilityLabel(title ?? "\(image) tab")
         .accessibilityAddTraits(
             currentTab == image
                 ? [.isButton, .isSelected]

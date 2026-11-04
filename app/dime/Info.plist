@@ -8,10 +8,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>com.rafaelsoh.dime</string>
+			<string>com.example.personalbudget</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>dimeapp</string>
+				<string>dailybudget</string>
 			</array>
 		</dict>
 	</array>
@@ -28,22 +28,22 @@
 			<key>UIApplicationShortcutItemIconSymbolName</key>
 			<string>magnifyingglass</string>
 			<key>UIApplicationShortcutItemTitle</key>
-			<string>Search Entries</string>
+			<string>搜索账单</string>
 			<key>UIApplicationShortcutItemType</key>
-			<string>dimeapp://search</string>
+			<string>dailybudget://search</string>
 		</dict>
 		<dict>
 			<key>UIApplicationShortcutItemIconSymbolName</key>
 			<string>plus.app</string>
 			<key>UIApplicationShortcutItemTitle</key>
-			<string>Add Expense</string>
+			<string>记一笔支出</string>
 			<key>UIApplicationShortcutItemType</key>
-			<string>dimeapp://newExpense</string>
+			<string>dailybudget://newExpense</string>
 		</dict>
 	</array>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>remote-notification</string>
-	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 </dict>
 </plist>

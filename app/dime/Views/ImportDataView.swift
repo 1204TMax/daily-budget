@@ -6,18 +6,74 @@
 //
 
 import ConfettiSwiftUI
+import CoreData
 import Foundation
 import SwiftUI
 import UIKit
+import WidgetKit
 import UniformTypeIdentifiers
 
 struct ColumnLabel {
     let image: String
     let label: String
+    let colorName: String
 }
 
 enum ProcessingState {
     case loading, success, error
+}
+
+private enum LedgerImportFailure: LocalizedError {
+    case emptyFile
+    case tooFewColumns(Int)
+    case inconsistentColumns(row: Int, expected: Int, actual: Int)
+    case invalidColumnSelection
+    case unmappedCategory(row: Int, name: String)
+    case invalidCategoryMapping(String)
+    case invalidDate(row: Int, value: String)
+    case invalidAmount(row: Int, value: String)
+    case unavailableCategory(String)
+    case invalidMonth(row: Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyFile:
+            return "CSV 文件中没有可导入的账单记录。"
+        case .tooFewColumns(let count):
+            return "每行至少需要 4 列，当前只有 \(count) 列。"
+        case let .inconsistentColumns(row, expected, actual):
+            return "CSV 第 \(row) 行有 \(actual) 列，其他行有 \(expected) 列。请检查文件后重试，本次没有导入任何记录。"
+        case .invalidColumnSelection:
+            return "所选列无效。请重新选择分类、备注、日期和金额列。"
+        case let .unmappedCategory(row, name):
+            return "CSV 第 \(row) 行的分类“\(name)”尚未关联。请完成分类关联后重试，本次没有导入任何记录。"
+        case .invalidCategoryMapping(let name):
+            return "分类“\(name)”关联无效。请将它关联到同为收入或支出的分类。"
+        case let .invalidDate(row, value):
+            return "CSV 第 \(row) 行的日期“\(value)”无效。请检查日期格式后重试，本次没有导入任何记录。"
+        case let .invalidAmount(row, value):
+            return "CSV 第 \(row) 行的金额“\(value)”无效。金额请填写有限数字，本次没有导入任何记录。"
+        case .unavailableCategory(let name):
+            return "关联分类“\(name)”已不可用。请重新选择分类后再试，本次没有导入任何记录。"
+        case .invalidMonth(let row):
+            return "CSV 第 \(row) 行的日期无法识别所属月份。请检查日期后重试。"
+        }
+    }
+}
+
+private struct ValidatedLedgerRow {
+    let note: String
+    let categoryName: String
+    let income: Bool
+    let amount: Double
+    let date: Date
+    let day: Date
+    let month: Date
+}
+
+private struct LedgerCategoryMapping {
+    let objectID: NSManagedObjectID
+    let income: Bool
 }
 
 struct MatchedCategory: Hashable {
@@ -43,6 +99,7 @@ struct ImportDataView: View {
 
     @State private var exportSample = false
     @State private var importing = false
+    @State private var hasStartedImport = false
 
     @State private var data = ""
     @State private var rows = [[String]]()
@@ -81,15 +138,15 @@ struct ImportDataView: View {
     @State var uniqueCategories: [MatchedCategory] = .init()
 
     @State var processingState = ProcessingState.loading
-    @State var errorMessage = "Invalid dates in date column."
+    @State var errorMessage = "日期格式无效，请检查日期列后重试。"
     @State var confettiNumber = 0
 
     var numberOfLinkedCategories: Int {
         uniqueCategories.filter { $0.category != nil }.count
     }
 
-    @State var showToast = false
-    @State var toastMessage: String = "Invalid File"
+    @State private var showingImportError = false
+    @State private var importErrorMessage = ""
 
     @State var showingCategoryView = false
     @State var pageIndex = 0
@@ -108,24 +165,28 @@ struct ImportDataView: View {
     }
 
     let instructions: [InstructionHeadings] = [
-        InstructionHeadings(title: "Import transactions", subtitle: "Begin by adding a CSV file with 4 columns: amount, note, date, and category."),
-        InstructionHeadings(title: "Assign category column", subtitle: "Select a column from your import that corresponds to the categories of your transactions."),
-        InstructionHeadings(title: "Assign note column", subtitle: "Select a column from your import that corresponds to the notes/subtitles of your transactions."),
-        InstructionHeadings(title: "Assign date column", subtitle: "Select a column from your import that corresponds to the dates of your transactions."),
-        InstructionHeadings(title: "Assign amount column", subtitle: "Select a column from your import that corresponds to the values of your transactions."),
-        InstructionHeadings(title: "Indicate date format", subtitle: "Referencing this article, state the format of the dates in the assigned column."),
-        InstructionHeadings(title: "Link categories", subtitle: "Match values found in the 'Category' column to the corresponding categories in Dime."),
-        InstructionHeadings(title: "Processing import", subtitle: "Please wait while we process your new transactions.")
+        InstructionHeadings(title: "导入账单", subtitle: "请选择包含金额、备注、日期和分类的 CSV 文件。"),
+        InstructionHeadings(title: "选择分类列", subtitle: "请选择与账单分类对应的那一列。"),
+        InstructionHeadings(title: "选择备注列", subtitle: "请选择与账单备注对应的那一列。"),
+        InstructionHeadings(title: "选择日期列", subtitle: "请选择与账单日期对应的那一列。"),
+        InstructionHeadings(title: "选择金额列", subtitle: "请选择与账单金额对应的那一列。"),
+        InstructionHeadings(title: "设置日期格式", subtitle: "请按示例输入日期列使用的格式。"),
+        InstructionHeadings(title: "关联分类", subtitle: "请将文件中的分类关联到 Dime 中对应的分类。"),
+        InstructionHeadings(title: "正在导入", subtitle: "正在保存账单，请稍候。")
     ]
 
     let labels: [ColumnLabel] = [
-        ColumnLabel(image: "square.grid.2x2.fill", label: "Category"),
-        ColumnLabel(image: "doc.plaintext.fill", label: "Note"),
-        ColumnLabel(image: "calendar", label: "Date"),
-        ColumnLabel(image: "dollarsign.circle.fill", label: "Amount")
+        ColumnLabel(image: "square.grid.2x2.fill", label: "分类", colorName: "Category"),
+        ColumnLabel(image: "doc.plaintext.fill", label: "备注", colorName: "Note"),
+        ColumnLabel(image: "calendar", label: "日期", colorName: "Date"),
+        ColumnLabel(image: "dollarsign.circle.fill", label: "金额", colorName: "Amount")
     ]
 
-    let pointers = ["Ensure that the values in the 'Amount' column do not contain any currency symbols.", "All dates should be of a consistent, recognizable format. If no timestamps are provided, the time of transaction will default to 12:00 am.", "Remove all commas in the 'Note' and 'Category' columns as they would disrupt the parsing of your file."]
+    let pointers = [
+        "金额列请填写数字，不要包含货币符号或千位分隔符。",
+        "日期格式请保持一致；不含时间的日期按北京时间当天 00:00 处理。",
+        "备注或分类中可以包含逗号、引号和换行，无需手动删除，CSV 会按规则读取。"
+    ]
 
     var incomeCategories: [Category] {
         dataController.getAllCategories(income: true)
@@ -137,7 +198,7 @@ struct ImportDataView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if progress == 8 {
+            if progress >= 8 {
                 VStack(spacing: 15) {
                     switch processingState {
                     case .loading:
@@ -145,7 +206,7 @@ struct ImportDataView: View {
                             .controlSize(.large)
                             .scaleEffect(0.8)
 
-                        Text("Processing Import")
+                        Text("正在导入")
                             .font(.system(.title2, design: .rounded).weight(.medium))
 
 //                            .font(.system(size: 22, weight: .medium, design: .rounded))
@@ -160,7 +221,7 @@ struct ImportDataView: View {
                             .frame(width: 35, height: 35)
                             .background(Color.IncomeGreen.opacity(0.3), in: Circle())
 
-                        Text("Import Successful")
+                        Text("导入成功")
                             .font(.system(.title2, design: .rounded).weight(.medium))
 
 //                            .font(.system(size: 22, weight: .medium, design: .rounded))
@@ -174,7 +235,7 @@ struct ImportDataView: View {
                             .frame(width: 35, height: 35)
                             .background(Color.Alert.opacity(0.3), in: Circle())
 
-                        Text("Import Failed")
+                        Text("导入失败")
                             .font(.system(.title2, design: .rounded).weight(.medium))
 
 //                            .font(.system(size: 22, weight: .medium, design: .rounded))
@@ -185,6 +246,22 @@ struct ImportDataView: View {
 
 //                            .font(.system(size: 15, weight: .medium, design: .rounded))
                             .foregroundColor(Color.SubtitleText)
+
+                        Button {
+                            hasStartedImport = false
+                            processingState = .loading
+                            withAnimation(.interactiveSpring(response: 0.6, dampingFraction: 0.8, blendDuration: 0.8)) {
+                                progress = 7
+                            }
+                        } label: {
+                            Text("返回检查")
+                                .font(.system(.body, design: .rounded).weight(.semibold))
+                                .foregroundColor(Color.LightIcon)
+                                .padding(.horizontal, 20)
+                                .frame(height: 44)
+                                .background(Color.DarkBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        }
+                        .buttonStyle(BouncyButton(duration: 0.2, scale: 0.9))
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -197,15 +274,19 @@ struct ImportDataView: View {
                                     progress -= 1
                                 }
                             } else if progress > 6 {
+                                guard !hasStartedImport || processingState == .error else { return }
                                 withAnimation(.interactiveSpring(response: 0.6, dampingFraction: 0.8, blendDuration: 0.8)) {
                                     progress -= 1
+                                    if processingState == .error {
+                                        hasStartedImport = false
+                                    }
                                 }
                             } else if progress > 2 {
                                 withAnimation(.interactiveSpring(response: 0.6, dampingFraction: 0.8, blendDuration: 0.8)) {
                                     if let removedColumn = selectedColumns.popLast() {
                                         remainingColumns.append(removedColumn)
                                         remainingColumns.sort()
-                                        selectedColumn = remainingColumns[0]
+                                        selectedColumn = remainingColumns.first ?? 0
                                         columnSelectionCompleted = false
 
                                         progress -= 1
@@ -222,6 +303,7 @@ struct ImportDataView: View {
                                 .padding(8)
                                 .background(Color.SecondaryBackground, in: Circle())
                         }
+                        .accessibilityLabel(progress > 1 ? "上一步" : "关闭")
                         .contentTransition(.symbolEffect(.replace.downUp.wholeSymbol))
                     } else {
                         Button {
@@ -239,6 +321,7 @@ struct ImportDataView: View {
                                 .padding(8)
                                 .background(Color.SecondaryBackground, in: Circle())
                         }
+                        .accessibilityLabel(progress > 1 ? "上一步" : "关闭")
                     }
 
                     Spacer()
@@ -249,34 +332,13 @@ struct ImportDataView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                .overlay {
-                    if showToast {
-                        HStack(spacing: 6.5) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(.subheadline, design: .rounded).weight(.semibold))
-
-//                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundColor(Color.AlertRed)
-
-                            Text(toastMessage)
-                                .font(.system(.callout, design: .rounded).weight(.semibold))
-
-//                                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                .foregroundColor(Color.AlertRed)
-                        }
-                        .padding(8)
-                        .background(Color.AlertRed.opacity(0.23), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .transition(AnyTransition.opacity.combined(with: .move(edge: .top)))
-                        .frame(width: 250)
-                    }
-                }
                 .padding(.bottom, 50)
                 .animation(.easeInOut, value: progress > 1)
 
                 VStack(alignment: .leading, spacing: 5) {
                     if progress == 6 {
                         HStack {
-                            Text("Indicate date format")
+                            Text("设置日期格式")
                                 .foregroundColor(.PrimaryText)
                                 .font(.system(.title2, design: .rounded).weight(.semibold))
 
@@ -286,7 +348,7 @@ struct ImportDataView: View {
                         }
                         .frame(maxWidth: .infinity)
 
-                        Text("Referencing \(makeAttributedString()), state the format of the dates in the assigned column.")
+                        Text("请参考\(makeAttributedString())，按示例填写日期列使用的格式。")
                             .foregroundColor(.SubtitleText)
                             .font(.system(.body, design: .rounded).weight(.medium))
 
@@ -294,7 +356,7 @@ struct ImportDataView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         HStack {
-                            Text(instructions[progress - 1].title)
+                            Text(instructions.indices.contains(progress - 1) ? instructions[progress - 1].title : "导入账单")
                                 .foregroundColor(Color.PrimaryText)
                                 .font(.system(.title2, design: .rounded).weight(.semibold))
 
@@ -311,13 +373,14 @@ struct ImportDataView: View {
                                         .background(Color.SecondaryBackground, in: Circle())
                                         .contentShape(Circle())
                                 }
+                                .accessibilityLabel("添加分类")
                             }
 
                             Spacer()
                         }
                         .frame(maxWidth: .infinity)
 
-                        Text(instructions[progress - 1].subtitle)
+                        Text(instructions.indices.contains(progress - 1) ? instructions[progress - 1].subtitle : "请检查并导入账单。")
                             .foregroundColor(.SubtitleText)
                             .font(.system(.body, design: .rounded).weight(.medium))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -333,7 +396,7 @@ struct ImportDataView: View {
 
 //                            .font(.system(size: 15, weight: .semibold, design: .rounded))
 
-                        Text("Additional Pointers")
+                        Text("导入提示")
                             .font(.system(.body, design: .rounded).weight(.semibold))
 
 //                            .font(.system(size: 17, weight: .semibold, design: .rounded))
@@ -344,6 +407,14 @@ struct ImportDataView: View {
                     .background(Color.IncomeGreen.opacity(0.23), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                     .padding(.bottom, 20)
 
+                    Text("注意：同一 CSV 文件重复导入会生成重复账单，请勿重复导入。")
+                        .font(.system(.footnote, design: .rounded).weight(.semibold))
+                        .foregroundColor(Color.AlertRed)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(Color.AlertRed.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.bottom, 10)
+
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 22) {
                             ForEach(pointers.indices, id: \.self) { index in
@@ -353,7 +424,7 @@ struct ImportDataView: View {
                     }
                 } else if progress < 6 {
                     VStack(spacing: 10) {
-                        Text("Sampled Rows from Import CSV")
+                        Text("CSV 内容预览")
                             .font(.system(.subheadline, design: .rounded).weight(.semibold))
 
 //                            .font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -401,8 +472,8 @@ struct ImportDataView: View {
                                                     }
                                                     .padding(.horizontal, 10)
                                                     .frame(width: columnWidth, height: 30, alignment: .leading)
-                                                    .foregroundColor(Color(labels[index].label))
-                                                    .background(Color(labels[index].label).opacity(0.23), in: RoundedCorner(radius: 10, corners: [.topLeft, .topRight]))
+                                                .foregroundColor(Color(labels[index].colorName))
+                                                    .background(Color(labels[index].colorName).opacity(0.23), in: RoundedCorner(radius: 10, corners: [.topLeft, .topRight]))
                                                 }
                                             } else {
                                                 Rectangle()
@@ -436,7 +507,9 @@ struct ImportDataView: View {
                                     }
                                 }
                                 .overlay(alignment: .leading) {
-                                    if !columnSelectionCompleted && progress < 6 {
+                                    if !columnSelectionCompleted,
+                                       (2 ..< 6).contains(progress),
+                                       labels.indices.contains(progress - 2) {
                                         VStack(spacing: 0) {
                                             HStack(spacing: 4.5) {
                                                 Image(systemName: labels[progress - 2].image)
@@ -469,7 +542,7 @@ struct ImportDataView: View {
                     }
                 } else if progress == 6 {
                     VStack(spacing: 10) {
-                        Text("Sample from 'Date' Column")
+                        Text("日期列示例")
                             .font(.system(.subheadline, design: .rounded).weight(.semibold))
 
 //                            .font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -494,7 +567,7 @@ struct ImportDataView: View {
 //                                .font(.system(size: 16, weight: .semibold))
                                 .foregroundColor(Color.SubtitleText)
 
-                            TextField("Date Format", text: $dateFormatString)
+                            TextField("日期格式，例如 yyyy-MM-dd", text: $dateFormatString)
                                 .foregroundColor(Color.PrimaryText)
                                 .font(.system(.title3, design: .rounded).weight(.semibold))
 
@@ -519,11 +592,10 @@ struct ImportDataView: View {
                                 .background(Color.SecondaryBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                         }
                         .onChange(of: dateFormatString) { newValue in
-                            let dateFormatter = DateFormatter()
-                            dateFormatter.dateFormat = newValue
-
-                            if dateFormatter.date(from: sampleDateString) != nil {
-                                validDateFormatString = true
+                            let dateFormatter = makeImportDateFormatter(newValue)
+                            let sample = sampleDateString.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if let parsedDate = dateFormatter.date(from: sample) {
+                                validDateFormatString = !newValue.isEmpty && dateFormatter.string(from: parsedDate) == sample
                             } else {
                                 validDateFormatString = false
                             }
@@ -531,7 +603,7 @@ struct ImportDataView: View {
                     }
                 } else if progress == 7 {
                     VStack(spacing: 10) {
-                        Text("\(numberOfLinkedCategories)/^[\(uniqueCategories.count) category](inflect: true) linked")
+                        Text("\(numberOfLinkedCategories)/\(uniqueCategories.count) 个分类已关联")
                             .font(.system(.subheadline, design: .rounded).weight(.semibold))
 
 //                            .font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -631,7 +703,7 @@ struct ImportDataView: View {
 
                         } label: {
                             HStack(spacing: 6) {
-                                Text("Import")
+                                Text("选择账单文件")
                                     .font(.system(.title3, design: .rounded).weight(.semibold))
 
 //                                    .font(.system(size: 19, weight: .semibold, design: .rounded))
@@ -654,7 +726,7 @@ struct ImportDataView: View {
                             HStack(spacing: 6) {
 //                                Image(systemName: "doc.text")
 //                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                Text("Sample Sheet")
+                                Text("查看示例 CSV")
                                     .underline()
                                     .font(.system(.body, design: .rounded).weight(.semibold))
 
@@ -667,17 +739,17 @@ struct ImportDataView: View {
                 } else {
                     Button {
                         if progress == 7 {
+                            guard !hasStartedImport else { return }
                             if numberOfLinkedCategories == uniqueCategories.count {
+                                hasStartedImport = true
                                 withAnimation(.interactiveSpring(response: 0.6, dampingFraction: 0.8, blendDuration: 0.8)) {
-                                    progress += 1
+                                    progress = 8
                                 }
 
                                 importData()
                             } else {
-                                showToast = true
-                                toastMessage = "Unlinked Categories"
+                                presentImportError("还有分类没有关联。请完成所有分类关联后再开始导入。")
                             }
-
                         } else if progress > 5 {
                             withAnimation(.interactiveSpring(response: 0.6, dampingFraction: 0.8, blendDuration: 0.8)) {
                                 progress += 1
@@ -685,13 +757,21 @@ struct ImportDataView: View {
                         } else {
                             withAnimation(.interactiveSpring(response: 0.6, dampingFraction: 0.8, blendDuration: 0.8)) {
                                 guard !remainingColumns.isEmpty else { return }
+                                guard
+                                    remainingColumns.contains(selectedColumn),
+                                    displayedColumns.indices.contains(selectedColumn),
+                                    !displayedColumns[selectedColumn].isEmpty,
+                                    selectedColumns.count == progress - 2
+                                else {
+                                    presentImportError("当前列选择状态无效，请返回上一步重新选择。")
+                                    return
+                                }
 
                                 if progress == 4 {
                                     let sample = displayedColumns[selectedColumn][0]
 
                                     guard sample.containsDigits else {
-                                        showToast = true
-                                        toastMessage = "Invalid Column"
+                                        presentImportError("所选日期列没有可识别的日期，请重新选择。")
                                         return
                                     }
                                 }
@@ -700,40 +780,65 @@ struct ImportDataView: View {
                                     let stringColumn = displayedColumns[selectedColumn]
 
                                     guard validateDoubles(strings: stringColumn) else {
-                                        showToast = true
-                                        toastMessage = "Invalid Column"
+                                        presentImportError("所选金额列包含无效金额，请重新选择。")
                                         return
                                     }
                                 }
 
-                                // remove from possible pool
-                                let index = remainingColumns.firstIndex(of: selectedColumn) ?? 0
+                                // Remove the selected column and keep the remaining indices valid.
+                                guard let index = remainingColumns.firstIndex(of: selectedColumn) else {
+                                    presentImportError("找不到所选列，请重新选择。")
+                                    return
+                                }
                                 remainingColumns.remove(at: index)
 
                                 // add to holding pool
                                 selectedColumns.append(selectedColumn)
 
                                 if progress < 5 {
-                                    guard !remainingColumns.isEmpty else {
-                                        showToast = true
-                                        toastMessage = "Insufficient Columns"
+                                    guard let nextColumn = remainingColumns.first else {
+                                        selectedColumns.removeLast()
+                                        remainingColumns.append(selectedColumn)
+                                        remainingColumns.sort()
+                                        presentImportError("文件可用列数不足，请选择至少包含 4 列的 CSV 文件。")
                                         return
                                     }
-                                    selectedColumn = remainingColumns[0]
+                                    selectedColumn = nextColumn
                                 }
 
                                 // reset selected column
 
                                 if progress == 5 {
+                                    guard
+                                        selectedColumns.count == 4,
+                                        selectedColumns.indices.contains(2),
+                                        let categoryColumnIndex = selectedColumns.first,
+                                        columns.indices.contains(categoryColumnIndex)
+                                    else {
+                                        selectedColumns.removeLast()
+                                        remainingColumns.append(selectedColumn)
+                                        remainingColumns.sort()
+                                        selectedColumn = remainingColumns.first ?? 0
+                                        presentImportError("列选择顺序异常，请重新选择分类、备注、日期和金额列。")
+                                        return
+                                    }
                                     let dateColumnIndex = selectedColumns[2]
-                                    sampleDateString = displayedColumns[dateColumnIndex][0]
+                                    guard displayedColumns.indices.contains(dateColumnIndex),
+                                          let dateSample = displayedColumns[dateColumnIndex].first else {
+                                        selectedColumns.removeLast()
+                                        remainingColumns.append(selectedColumn)
+                                        remainingColumns.sort()
+                                        selectedColumn = remainingColumns.first ?? 0
+                                        presentImportError("日期列没有可预览的内容，请重新选择。")
+                                        return
+                                    }
+                                    sampleDateString = dateSample
 
                                     if let deducedFormat = deduceDateFormat(from: sampleDateString) {
                                         dateFormatString = deducedFormat
                                         validDateFormatString = true
                                     }
 
-                                    let categoryColumnIndex = selectedColumns[0]
                                     uniqueCategories = columns[categoryColumnIndex].unique().map {
                                         MatchedCategory(excelValue: $0, income: false)
                                     }
@@ -750,7 +855,7 @@ struct ImportDataView: View {
                             }
                         }
                     } label: {
-                        Text("Continue")
+                        Text(progress == 7 ? "开始导入" : "下一步")
                             .font(.system(.title3, design: .rounded).weight(.semibold))
 
 //                            .font(.system(size: 19, weight: .semibold, design: .rounded))
@@ -774,25 +879,26 @@ struct ImportDataView: View {
         ) { result in
             switch result {
             case let .success(file):
-                do {
-                    if file.startAccessingSecurityScopedResource() {
-                        guard let message = try String(data: Data(contentsOf: file), encoding: .utf8) else {
-                            showToast = true
-                            toastMessage = "Invalid File"
-                            return
-                        }
-
-                        data = message
-
-                        processCSV()
-
-                        do {
-                            file.stopAccessingSecurityScopedResource()
-                        }
+                let hasScopedAccess = file.startAccessingSecurityScopedResource()
+                defer {
+                    if hasScopedAccess {
+                        file.stopAccessingSecurityScopedResource()
                     }
-                } catch {}
+                }
+
+                do {
+                    guard let message = try String(data: Data(contentsOf: file), encoding: .utf8) else {
+                        presentImportError("文件编码无法识别，请使用 UTF-8 编码的 CSV 文件。")
+                        return
+                    }
+                    data = message
+                    processCSV()
+                } catch {
+                    presentImportError("读取所选 CSV 文件失败，请重新选择文件后重试。")
+                }
             case let .failure(error):
-                print(error.localizedDescription)
+                guard !isFileImporterCancellation(error) else { return }
+                presentImportError("选择 CSV 文件失败，请重试。")
             }
         }
         .sheet(isPresented: $exportSample) {
@@ -808,14 +914,6 @@ struct ImportDataView: View {
                 NewCategoryAlert(income: $income, bottomSpacers: true, budgetMode: false)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: showToast)
-        .onChange(of: showToast) { newValue in
-            if newValue {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    showToast = false
-                }
-            }
-        }
         .onChange(of: processingState) { newValue in
             if newValue == .success {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -824,127 +922,276 @@ struct ImportDataView: View {
             }
         }
         .confettiCannon(counter: $confettiNumber, num: 50, openingAngle: Angle(degrees: 0), closingAngle: Angle(degrees: 360), radius: 200)
+        .alert("导入遇到问题", isPresented: $showingImportError) {
+            Button("确定", role: .cancel) {}
+        } message: {
+            Text(importErrorMessage)
+        }
+    }
+
+    func presentImportError(_ message: String) {
+        importErrorMessage = message
+        showingImportError = true
+    }
+
+    func isFileImporterCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        return (nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError)
+            || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
+    }
+
+    func csvReadErrorMessage(_ error: Error) -> String {
+        if let csvError = error as? LedgerCSVError,
+           case let .malformedCSV(_, characterOffset) = csvError {
+            return "CSV 格式错误（第 \(characterOffset) 个字符附近），请检查引号、逗号和换行。"
+        }
+        return "无法解析 CSV 文件，请确认文件格式正确后重试。"
+    }
+
+    func userFacingImportError(_ error: Error) -> String {
+        if let failure = error as? LedgerImportFailure {
+            return failure.localizedDescription
+        }
+        let nsError = error as NSError
+        if nsError.domain == "LedgerImport" {
+            return nsError.localizedDescription
+        }
+        return "导入失败，原有账单没有被修改。请检查 CSV 内容和设备存储空间后重试。"
     }
 
     func validateDoubles(strings: [String]) -> Bool {
-        for string in strings {
-            if let _ = Double(string) {
-                // Valid double
-            } else {
-                return false // Invalid double found
-            }
+        strings.allSatisfy { value in
+            guard let amount = Double(value.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+            return amount.isFinite
         }
-        return true // All strings are valid doubles
     }
 
     func processCSV() {
-        guard data.containsDigits else {
-            showToast = true
-            toastMessage = "Invalid File"
+        var parsedRows: [[String]]
+        do {
+            parsedRows = try LedgerCSV.decode(data)
+        } catch {
+            presentImportError(csvReadErrorMessage(error))
             return
         }
 
-        var holdingRows = data.components(separatedBy: .newlines).filter { $0 != "" }
-
-        if !holdingRows[0].containsDigits {
-            holdingRows.removeFirst()
-        }
-
-        guard !holdingRows.isEmpty else {
-            showToast = true
-            toastMessage = "Invalid File"
+        guard !parsedRows.isEmpty else {
+            presentImportError(LedgerImportFailure.emptyFile.localizedDescription)
             return
         }
 
-        let values = holdingRows.map { $0.components(separatedBy: ",") }.filter { !$0.isEmpty }
+        if let firstRow = parsedRows.first, isReasonableHeaderRow(firstRow) {
+            parsedRows.removeFirst()
+        }
 
-        rows = values
-
-        // Transpose rows to columns
-        let maxColumnCount = values.map { $0.count }.max() ?? 0
-//
-        guard maxColumnCount > 3 else {
-            showToast = true
-            toastMessage = "Invalid File"
+        guard let firstRow = parsedRows.first else {
+            presentImportError(LedgerImportFailure.emptyFile.localizedDescription)
             return
         }
 
-        var holdingColumns: [[String]] = Array(repeating: [], count: maxColumnCount)
-
-        for row in values {
-            for (index, value) in row.enumerated() {
-                holdingColumns[index].append(value)
-            }
+        let columnCount = firstRow.count
+        guard columnCount >= 4 else {
+            presentImportError(LedgerImportFailure.tooFewColumns(columnCount).localizedDescription)
+            return
         }
 
+        if let mismatch = parsedRows.enumerated().first(where: { $0.element.count != columnCount }) {
+            presentImportError(LedgerImportFailure.inconsistentColumns(
+                row: mismatch.offset + 1,
+                expected: columnCount,
+                actual: mismatch.element.count
+            ).localizedDescription)
+            return
+        }
+
+        let holdingColumns = (0 ..< columnCount).map { columnIndex in
+            parsedRows.map { $0[columnIndex] }
+        }
+
+        rows = parsedRows
         columns = holdingColumns
-
         displayedColumns = holdingColumns.map { $0.prefix(8).map { $0 } }
-
-        numberOfRows = displayedColumns[0].count
-
-        remainingColumns = Array(0 ..< maxColumnCount)
+        numberOfRows = displayedColumns.first?.count ?? 0
+        selectedColumns = []
+        uniqueCategories = []
+        hasStartedImport = false
+        remainingColumns = Array(0 ..< columnCount)
+        selectedColumn = remainingColumns.first ?? 0
+        columnSelectionCompleted = false
+        pageIndex = 0
+        sampleDateString = ""
+        dateFormatString = ""
+        validDateFormatString = false
 
         withAnimation {
-            progress += 1
+            progress = 2
         }
     }
 
     func importData() {
-        let categoryColumnIndex = selectedColumns[0]
-        let noteColumnIndex = selectedColumns[1]
-        let dateColumnIndex = selectedColumns[2]
-        let amountColumnIndex = selectedColumns[3]
+        processingState = .loading
 
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = dateFormatString
+        do {
+            guard let columnCount = rows.first?.count, columnCount >= 4 else {
+                throw LedgerImportFailure.tooFewColumns(rows.first?.count ?? 0)
+            }
+            guard rows.allSatisfy({ $0.count == columnCount }) else {
+                let mismatch = rows.enumerated().first(where: { $0.element.count != columnCount })!
+                throw LedgerImportFailure.inconsistentColumns(
+                    row: mismatch.offset + 1,
+                    expected: columnCount,
+                    actual: mismatch.element.count
+                )
+            }
+            guard
+                selectedColumns.count == 4,
+                Set(selectedColumns).count == 4,
+                selectedColumns.allSatisfy({ $0 >= 0 && $0 < columnCount }),
+                !dateFormatString.isEmpty
+            else {
+                throw LedgerImportFailure.invalidColumnSelection
+            }
 
-        let categoryDictionary: [String: Category] = Dictionary(uniqueKeysWithValues: uniqueCategories.map { ($0.excelValue, $0.category!) })
+            let categoryColumnIndex = selectedColumns[0]
+            let noteColumnIndex = selectedColumns[1]
+            let dateColumnIndex = selectedColumns[2]
+            let amountColumnIndex = selectedColumns[3]
 
-        rows.forEach { row in
-//            let rowCategory = categoryDictionary[row[categoryColumnIndex]]
-            if let transactionDate = dateFormatter.date(from: row[dateColumnIndex]) {
-                if let rowCategory = categoryDictionary[row[categoryColumnIndex]] {
-                    if let transactionAmount = Double(row[amountColumnIndex]) {
-                        _ = dataController.newTransaction(note: row[noteColumnIndex], category: rowCategory, income: rowCategory.income, amount: abs(transactionAmount), date: transactionDate, repeatType: 0, repeatCoefficient: 1, delay: false)
-                    } else {
-                        processingState = .error
-                        errorMessage = "Invalid values in amount column."
-                        return
-                    }
-                } else {
-                    processingState = .error
-                    errorMessage = "Error occurred while matching categories."
-                    return
+            var categoryMappings: [String: LedgerCategoryMapping] = [:]
+            for match in uniqueCategories {
+                guard let category = match.category, !category.objectID.isTemporaryID else {
+                    throw LedgerImportFailure.invalidCategoryMapping(match.excelValue)
                 }
-            } else {
-                processingState = .error
-                errorMessage = "Invalid dates in date column."
-                return
+                guard category.income == match.income else {
+                    throw LedgerImportFailure.invalidCategoryMapping(match.excelValue)
+                }
+                guard categoryMappings[match.excelValue] == nil else {
+                    throw LedgerImportFailure.invalidCategoryMapping(match.excelValue)
+                }
+                categoryMappings[match.excelValue] = LedgerCategoryMapping(
+                    objectID: category.objectID,
+                    income: category.income
+                )
             }
-        }
 
-        dataController.save()
+            var importCalendar = Calendar(identifier: .gregorian)
+            importCalendar.locale = Locale(identifier: "en_US_POSIX")
+            importCalendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let dateFormatter = makeImportDateFormatter(dateFormatString)
+            var validatedRows: [ValidatedLedgerRow] = []
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            withAnimation {
-                processingState = .success
-                confettiNumber += 1
+            for (index, row) in rows.enumerated() {
+                let rowNumber = index + 1
+                let categoryName = row[categoryColumnIndex]
+                guard let mapping = categoryMappings[categoryName] else {
+                    throw LedgerImportFailure.unmappedCategory(row: rowNumber, name: categoryName)
+                }
+
+                let rawDate = row[dateColumnIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard
+                    let transactionDate = dateFormatter.date(from: rawDate),
+                    dateFormatter.string(from: transactionDate) == rawDate
+                else {
+                    throw LedgerImportFailure.invalidDate(row: rowNumber, value: rawDate)
+                }
+                guard let monthStart = importCalendar.dateInterval(of: .month, for: transactionDate)?.start else {
+                    throw LedgerImportFailure.invalidMonth(row: rowNumber)
+                }
+
+                let rawAmount = row[amountColumnIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let parsedAmount = Double(rawAmount), parsedAmount.isFinite else {
+                    throw LedgerImportFailure.invalidAmount(row: rowNumber, value: rawAmount)
+                }
+
+                let rawNote = row[noteColumnIndex]
+                let note = rawNote
+
+                validatedRows.append(ValidatedLedgerRow(
+                    note: note,
+                    categoryName: categoryName,
+                    income: mapping.income,
+                    amount: abs(parsedAmount),
+                    date: transactionDate,
+                    day: importCalendar.startOfDay(for: transactionDate),
+                    month: monthStart
+                ))
             }
+
+            let parentContext = dataController.container.viewContext
+            guard !parentContext.hasChanges else {
+                throw NSError(domain: "LedgerImport", code: 2, userInfo: [NSLocalizedDescriptionKey: "请先保存或取消其他编辑，再导入账单。"])
+            }
+            let childContext = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+            childContext.parent = parentContext
+
+            do {
+                var categoriesInChild: [String: Category] = [:]
+                for (name, mapping) in categoryMappings {
+                    guard
+                        let category = try childContext.existingObject(with: mapping.objectID) as? Category,
+                        category.income == mapping.income
+                    else {
+                        throw LedgerImportFailure.unavailableCategory(name)
+                    }
+                    categoriesInChild[name] = category
+                }
+
+                for row in validatedRows {
+                    guard let category = categoriesInChild[row.categoryName] else {
+                        throw LedgerImportFailure.unavailableCategory(row.categoryName)
+                    }
+                    let transaction = Transaction(context: childContext)
+                    transaction.note = row.note
+                    transaction.category = category
+                    transaction.income = row.income
+                    transaction.amount = row.amount
+                    transaction.date = row.date
+                    transaction.day = row.day
+                    transaction.month = row.month
+                    transaction.id = UUID()
+                    transaction.onceRecurring = false
+                    transaction.recurringType = 0
+                    transaction.recurringCoefficient = 1
+                }
+
+                try childContext.save()
+                do {
+                    try parentContext.save()
+                    dataController.saveError = nil
+                    WidgetCenter.shared.reloadAllTimelines()
+                } catch {
+                    childContext.rollback()
+                    parentContext.rollback()
+                    dataController.saveError = nil
+                    throw error
+                }
+            } catch {
+                childContext.rollback()
+                throw error
+            }
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                withAnimation {
+                    processingState = .success
+                    confettiNumber += 1
+                }
+            }
+        } catch {
+            errorMessage = userFacingImportError(error)
+            processingState = .error
         }
     }
 
     func deduceDateFormat(from dateString: String) -> String? {
-        let dateFormats = ["yyyy-MM-dd", "dd-MM-yyyy", "MM-dd-yyyy",
+        let dateFormats = ["yyyy-MM-dd HH:mm:ss.SSS Z", "yyyy-MM-dd", "dd-MM-yyyy", "MM-dd-yyyy",
                            "yyyy/MM/dd", "dd/MM/yyyy", "MM/dd/yyyy",
                            "yyyyMMdd", "ddMMyyyy", "MMddyyyy", "yyyy-MM-dd HH:mm:ss Z",
                            "dd/MM/yyyy HH:mm:ss"]
-
-        let dateFormatter = DateFormatter()
-
         for dateFormat in dateFormats {
-            dateFormatter.dateFormat = dateFormat
-            if let _ = dateFormatter.date(from: dateString) {
+            let dateFormatter = makeImportDateFormatter(dateFormat)
+            let sample = dateString.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let date = dateFormatter.date(from: sample), dateFormatter.string(from: date) == sample {
                 return dateFormat
             }
         }
@@ -952,8 +1199,33 @@ struct ImportDataView: View {
         return nil
     }
 
+    func makeImportDateFormatter(_ format: String) -> DateFormatter {
+        let locale = Locale(identifier: "en_US_POSIX")
+        let timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        calendar.timeZone = timeZone
+
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = timeZone
+        formatter.isLenient = false
+        formatter.dateFormat = format
+        return formatter
+    }
+
+    func isReasonableHeaderRow(_ row: [String]) -> Bool {
+        let labels = ["amount", "金额", "date", "日期", "时间", "category", "类别", "分类", "note", "备注", "说明", "摘要"]
+        let matchingColumns = row.filter { value in
+            let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return labels.contains(where: { normalized.contains($0.lowercased()) })
+        }
+        return matchingColumns.count >= 2
+    }
+
     func makeAttributedString() -> AttributedString {
-        var string = AttributedString("this article")
+        var string = AttributedString("日期格式说明")
         string.foregroundColor = Color.PrimaryText
         string.link = URL(string: "https://pro.arcgis.com/en/pro-app/latest/help/mapping/time/convert-string-or-numeric-time-values-into-data-format.htm")
         string.underlineColor = UIColor(Color.PrimaryText)
@@ -1039,7 +1311,7 @@ struct MatchCategoryStepperView: View {
                         .foregroundColor(Color.SubtitleText.opacity(0.7))
                         .padding(.top, 20)
 
-                    Text("No remaining\ncategories.")
+                    Text("没有可选的\n分类了。")
                         .font(.system(.callout, design: .rounded).weight(.medium))
 
 //                        .font(.system(size: 16, weight: .medium, design: .rounded))

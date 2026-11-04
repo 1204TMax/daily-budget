@@ -9,12 +9,12 @@ import Foundation
 import SwiftUI
 
 struct SettingsNumberEntryView: View {
-  @AppStorage("numberEntryType", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+  @AppStorage("numberEntryType", store: UserDefaults(suiteName: "com.example.personalbudget"))
   var numberEntryType: Int = 1
   @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
   @Environment(\.colorScheme) var colorScheme
-  @AppStorage("currency", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime")) var currency:
-    String = Locale.current.currencyCode!
+  @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency:
+    String = (Locale.current.currencyCode ?? "CNY")
   private var currencySymbol: String {
     return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
   }

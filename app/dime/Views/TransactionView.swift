@@ -5,6 +5,7 @@
 //  Created by Rafael Soh on 14/5/22.
 //
 
+import CoreData
 import Combine
 import Foundation
 import Popovers
@@ -25,7 +26,7 @@ struct TransactionView: View {
         UIAccessibility.isBoldTextEnabled
     }
 
-    @AppStorage("topEdge", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime")) var topEdge:
+    @AppStorage("topEdge", store: UserDefaults(suiteName: "com.example.personalbudget")) var topEdge:
     Double = 20
 
     @State private var note = ""
@@ -47,7 +48,7 @@ struct TransactionView: View {
     @State var showCategoryPicker = false
     @State var showCategorySheet = false
 
-    @AppStorage("currency", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime")) var currency: String = Locale.current.currencyCode!
+    @AppStorage("currency", store: UserDefaults(suiteName: "com.example.personalbudget")) var currency: String = (Locale.current.currencyCode ?? "CNY")
     var currencySymbol: String {
         return Locale.current.localizedCurrencySymbol(forCurrencyCode: currency)!
     }
@@ -57,6 +58,7 @@ struct TransactionView: View {
 
     // toasts
     @State var showToast = false
+    @State private var showSaveFailure = false
     @State var toastTitle = ""
     @State var toastImage = ""
 
@@ -69,7 +71,7 @@ struct TransactionView: View {
     @ObservedObject var keyboardHeightHelper = KeyboardHeightHelper()
 
     @AppStorage(
-        "firstTransactionViewLaunch", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+        "firstTransactionViewLaunch", store: UserDefaults(suiteName: "com.example.personalbudget"))
     var firstLaunch: Bool = true
 
     // edit mode
@@ -80,7 +82,7 @@ struct TransactionView: View {
     @State var toDelete: Transaction?
     @State var deleteMode = false
 
-    @AppStorage("bottomEdge", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+    @AppStorage("bottomEdge", store: UserDefaults(suiteName: "com.example.personalbudget"))
     var bottomEdge: Double = 15
 
     @State private var offset: CGFloat = 0
@@ -138,7 +140,7 @@ struct TransactionView: View {
         }
     }
 
-    @AppStorage("colourScheme", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+    @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget"))
     var colourScheme: Int = 0
 
     @Environment(\.colorScheme) var systemColorScheme
@@ -168,7 +170,7 @@ struct TransactionView: View {
     @State var textFieldFocused: Bool = false
 
     @AppStorage(
-        "showTransactionRecommendations", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+        "showTransactionRecommendations", store: UserDefaults(suiteName: "com.example.personalbudget"))
     var showRecommendations: Bool = false
 
     var suggestedTransactions: [Transaction] {
@@ -218,7 +220,7 @@ struct TransactionView: View {
     }
 
     @State private var price: Double = 0
-    @AppStorage("numberEntryType", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+    @AppStorage("numberEntryType", store: UserDefaults(suiteName: "com.example.personalbudget"))
     var numberEntryType: Int = 1
     @State var isEditingDecimal = false
     @State var decimalValuesAssigned: AssignedDecimal = .none
@@ -860,6 +862,11 @@ struct TransactionView: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .animation(.easeOut(duration: 0.2), value: showToast)
+        .alert("这笔账还没保存", isPresented: $showSaveFailure) {
+            Button("返回继续编辑", role: .cancel) {}
+        } message: {
+            Text("填写的内容已保留。请检查设备剩余空间，返回表单后再次点击保存。")
+        }
         .ignoresSafeArea(.keyboard, edges: .all)
         .frame(maxHeight: .infinity)
         .background(Color.PrimaryBackground)
@@ -1028,37 +1035,39 @@ struct TransactionView: View {
                 editedTransaction.category = unwrappedCategory
             }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                withAnimation(.easeInOut(duration: 0.5)) {
-                    editedTransaction.amount = price
-                    editedTransaction.date = date
-                    editedTransaction.income = income
+            editedTransaction.amount = price
+            editedTransaction.date = date
+            editedTransaction.income = income
 
-                    let calendar = Calendar(identifier: .gregorian)
+            let calendar = Calendar(identifier: .gregorian)
 
-                    editedTransaction.day =
-                    calendar.date(bySettingHour: 0, minute: 0, second: 0, of: date) ?? Date.now
+            editedTransaction.day =
+            calendar.date(bySettingHour: 0, minute: 0, second: 0, of: date) ?? Date.now
 
-                    let dateComponents = calendar.dateComponents([.month, .year], from: date)
+            let dateComponents = calendar.dateComponents([.month, .year], from: date)
 
-                    editedTransaction.month = calendar.date(from: dateComponents) ?? Date.now
+            editedTransaction.month = calendar.date(from: dateComponents) ?? Date.now
 
-                    if repeatType > 0 {
-                        editedTransaction.onceRecurring = true
-                        editedTransaction.recurringType = Int16(repeatType)
-                        editedTransaction.recurringCoefficient = Int16(repeatCoefficient)
+            if repeatType > 0 {
+                editedTransaction.onceRecurring = true
+                editedTransaction.recurringType = Int16(repeatType)
+                editedTransaction.recurringCoefficient = Int16(repeatCoefficient)
 
-                        dataController.updateRecurringTransaction(transaction: editedTransaction)
-                    } else {
-                        editedTransaction.onceRecurring = false
-                        editedTransaction.recurringType = Int16(repeatType)
-                        editedTransaction.recurringCoefficient = Int16(repeatCoefficient)
-                    }
-
-                    dataController.save()
-                }
+                dataController.updateRecurringTransaction(transaction: editedTransaction)
+            } else {
+                editedTransaction.onceRecurring = false
+                editedTransaction.recurringType = Int16(repeatType)
+                editedTransaction.recurringCoefficient = Int16(repeatCoefficient)
             }
 
+            dataController.save()
+            guard dataController.saveError == nil else {
+                moc.rollback()
+                dataController.saveError = nil
+                showSaveFailure = true
+                generator.notificationOccurred(.error)
+                return
+            }
             dismiss()
 
             return
@@ -1097,8 +1106,14 @@ struct TransactionView: View {
             dataController.updateRecurringTransaction(transaction: transaction)
         }
 
-        try? moc.save()
-
+        dataController.save()
+        guard dataController.saveError == nil else {
+            moc.rollback()
+            dataController.saveError = nil
+            showSaveFailure = true
+            generator.notificationOccurred(.error)
+            return
+        }
         dismiss()
     }
 
@@ -1470,7 +1485,7 @@ struct RecurringPickerView: View {
     let stringArray = ["none", "daily", "weekly", "monthly"]
     let stringArray2 = ["", "days", "weeks", "months"]
 
-    @AppStorage("bottomEdge", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+    @AppStorage("bottomEdge", store: UserDefaults(suiteName: "com.example.personalbudget"))
     var bottomEdge: Double = 15
 
     @State private var offset: CGFloat = 0
@@ -1478,7 +1493,7 @@ struct RecurringPickerView: View {
     @State var holdingType = 0
     @State var holdingCoefficient = 0
 
-    @AppStorage("colourScheme", store: UserDefaults(suiteName: "group.com.rafaelsoh.dime"))
+    @AppStorage("colourScheme", store: UserDefaults(suiteName: "com.example.personalbudget"))
     var colourScheme: Int = 0
 
     @Environment(\.colorScheme) var systemColorScheme
