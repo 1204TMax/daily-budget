@@ -10,7 +10,7 @@ func expense(_ day: String, _ cents: Int64, category: String = "三餐") -> Dail
     DailyAllowanceEvent(date: date(day), category: category, amountCents: cents, kind: .expense)
 }
 func calculate(_ state: inout DailySavingsState, _ day: String, _ events: [DailyAllowanceEvent], budget: Int64 = 750_000) throws -> DailySavingsResult {
-    try DailySavingsCalculator.calculate(state: &state, monthlyBudgetCents: budget, events: events, now: date(day), calendar: calendar, excludedCategories: ["ai", "住房", "社保"])
+    try DailySavingsCalculator.calculate(state: &state, monthlyBudgetCents: budget, events: events, now: date(day), calendar: calendar, excludedCategories: ["住房", "社保"])
 }
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     guard condition() else { fatalError(message) }

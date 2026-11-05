@@ -6,6 +6,7 @@ import UIKit
 @MainActor
 final class DailyBudgetStore: ObservableObject {
     static let shared = DailyBudgetStore()
+    static let defaultExcludedCategories = "住房,水电煤,话费网费,社保,Rent,Utilities"
 
     /// Legacy monthly allowance history. The home UI uses `incomeResult` after the switch.
     @Published private(set) var result: DailySavingsResult?
@@ -51,6 +52,7 @@ final class DailyBudgetStore: ObservableObject {
         guard self.context == nil else { return }
 
         self.context = context
+        migrateLegacyExclusions()
         for name in [
             NSManagedObjectContext.didSaveObjectsNotification,
             UIApplication.significantTimeChangeNotification,
@@ -86,9 +88,9 @@ final class DailyBudgetStore: ObservableObject {
                 baseState = DailySavingsState(startDay: switchDay, monthlyBudgetCents: monthlyBudgetCents)
             }
 
-            let switchSourceDate = try Self.date(for: switchSourceDay)
+            let switchDate = try Self.date(for: switchDay)
             let legacyMonthStart = try? Self.date(for: "\(baseState.startDay.prefix(7))-01")
-            let earliestEventDate = min(legacyMonthStart ?? switchSourceDate, switchSourceDate)
+            let earliestEventDate = min(legacyMonthStart ?? switchDate, switchDate)
 
             try persistSourceStartDay(switchSourceDay)
             if defaults.string(forKey: IncomeSavingsLedger.startDayKey) == nil {
@@ -97,11 +99,10 @@ final class DailyBudgetStore: ObservableObject {
 
             let budgetEvents = try events(context: context, from: earliestEventDate, through: now)
             let exclusions = Set((defaults.string(forKey: "dailyExcludedCategories")
-                ?? "ai,住房,水电煤,话费网费,社保,Rent,Utilities")
+                ?? Self.defaultExcludedCategories)
                 .split(separator: ",")
                 .map { Self.normalized(String($0)) })
 
-            let switchDate = try Self.date(for: switchDay)
             let legacyEvents = budgetEvents.compactMap { event -> DailyAllowanceEvent? in
                 guard !event.budgetExcluded, !event.income, event.date <= switchDate else { return nil }
                 return event.legacyEvent
@@ -123,16 +124,8 @@ final class DailyBudgetStore: ObservableObject {
             )
             let openingDeposit = IncomeSavingsLedger.shared.savedCents(beforeSourceDay: switchSourceDay)
 
-            let aiCategoryIDs = try Self.aiCategoryIDs()
-            let excludedNames = exclusions
-            let expenses = try Self.expenseTotals(
-                in: budgetEvents,
-                through: today,
-                now: now,
-                excludedNames: excludedNames,
-                aiCategoryIDs: aiCategoryIDs
-            )
-            todaySpentCents = expenses.eligibleByDay[today] ?? 0
+            let expenses = try Self.expenseTotals(in: budgetEvents, excludedNames: exclusions)
+            todaySpentCents = expenses[today] ?? 0
 
             var inputs: [IncomeDailyBudgetInput] = []
             for budgetDay in try Self.days(from: switchDay, through: today) {
@@ -150,8 +143,7 @@ final class DailyBudgetStore: ObservableObject {
                     budgetDay: budgetDay,
                     sourceDay: sourceDay,
                     income: income,
-                    aiCostCents: expenses.aiCostByDay[sourceDay] ?? 0,
-                    eligibleExpenseCents: expenses.eligibleByDay[budgetDay] ?? 0,
+                    eligibleExpenseCents: expenses[budgetDay] ?? 0,
                     monthlyFixedTargetCents: target
                 ))
             }
@@ -190,6 +182,19 @@ final class DailyBudgetStore: ObservableObject {
             fixedHasPendingDays = true
             self.error = Self.errorMessage(for: error)
         }
+    }
+
+    private func migrateLegacyExclusions() {
+        let migrationKey = "dailyBudgetIncludesAIExpenses"
+        guard !defaults.bool(forKey: migrationKey) else { return }
+        if let saved = defaults.string(forKey: "dailyExcludedCategories") {
+            let categories = saved.split(separator: ",")
+            let updated = categories.filter { Self.normalized(String($0)) != "ai" }
+            if updated.count != categories.count {
+                defaults.set(updated.joined(separator: ","), forKey: "dailyExcludedCategories")
+            }
+        }
+        defaults.set(true, forKey: migrationKey)
     }
 
     private func scheduleRefresh() {
@@ -274,7 +279,7 @@ final class DailyBudgetStore: ObservableObject {
             let rawRequest = NSFetchRequest<NSDictionary>(entityName: "QianjiSourceRecord")
             rawRequest.resultType = .dictionaryResultType
             rawRequest.propertiesToFetch = [
-                "budgetExpenseCents", "occurredAt", "categoryName", "rawJSON", "budgetExcluded"
+                "budgetExpenseCents", "occurredAt", "categoryName", "budgetExcluded"
             ]
             rawRequest.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
                 scope,
@@ -289,8 +294,6 @@ final class DailyBudgetStore: ObservableObject {
             category: String,
             amount: Double,
             income: Bool,
-            categoryID: String?,
-            categoryBookID: String?,
             budgetExcluded: Bool = false
         ) throws -> BudgetEvent {
             guard amount.isFinite, amount >= 0,
@@ -302,8 +305,6 @@ final class DailyBudgetStore: ObservableObject {
                 category: category,
                 amountCents: cents,
                 income: income,
-                categoryID: categoryID,
-                categoryBookID: categoryBookID,
                 budgetExcluded: budgetExcluded
             )
         }
@@ -317,86 +318,48 @@ final class DailyBudgetStore: ObservableObject {
                 date: date,
                 category: transaction.category?.name ?? "未分类",
                 amount: transaction.amount,
-                income: transaction.income,
-                categoryID: categoryRecord?.id,
-                categoryBookID: categoryRecord?.bookId
+                income: transaction.income
             ))
         }
 
         for source in projectedSources {
             guard let id = source["projectionID"] as? UUID,
                   let transaction = byID[id], let date = transaction.date else { continue }
-            let categoryRecord = transaction.category.flatMap { catalog.record(for: $0) }
             values.append(try makeEvent(
                 date: date,
                 category: transaction.category?.name ?? "未分类",
                 amount: transaction.amount,
                 income: transaction.income,
-                categoryID: categoryRecord?.id,
-                categoryBookID: categoryRecord?.bookId,
                 budgetExcluded: (source["budgetExcluded"] as? NSNumber)?.boolValue == true
             ))
         }
 
         for source in rawSources {
-            guard let primary,
-                  let date = source["occurredAt"] as? Date else { continue }
+            guard let date = source["occurredAt"] as? Date else { continue }
             let amount = (source["budgetExpenseCents"] as? NSNumber)?.int64Value ?? 0
             guard amount > 0 else { continue }
-            let rawJSON = source["rawJSON"] as? String ?? ""
-            let categoryID = QianjiCategoryHistoryUsage.categoryID(from: rawJSON)
             values.append(BudgetEvent(
                 date: date,
                 category: source["categoryName"] as? String ?? "未分类",
                 amountCents: amount,
                 income: false,
-                categoryID: categoryID,
-                categoryBookID: categoryID == nil ? nil : primary,
                 budgetExcluded: (source["budgetExcluded"] as? NSNumber)?.boolValue == true
             ))
         }
         return values
     }
 
-    private static func aiCategoryIDs() throws -> Set<String> {
-        let primaryBookID = "-1"
-        let records = QianjiCategoryCatalog.shared.allCategoryRecords.filter { $0.bookId == primaryBookID }
-        guard records.contains(where: { $0.id == "91663764" }) else {
-            throw StoreError.aiCategoryUnavailable
-        }
-        var categoryIDs: Set<String> = ["91663764"]
-        var changed = true
-        while changed {
-            changed = false
-            for record in records where record.parentId.map(categoryIDs.contains) == true {
-                if categoryIDs.insert(record.id).inserted { changed = true }
-            }
-        }
-        return categoryIDs
-    }
-
     private static func expenseTotals(
         in events: [BudgetEvent],
-        through today: String,
-        now: Date,
-        excludedNames: Set<String>,
-        aiCategoryIDs: Set<String>
-    ) throws -> (eligibleByDay: [String: Int64], aiCostByDay: [String: Int64]) {
-        var eligibleByDay: [String: Int64] = [:]
-        var aiCostByDay: [String: Int64] = [:]
-        for event in events where !event.income && !event.budgetExcluded && event.date <= now {
+        excludedNames: Set<String>
+    ) throws -> [String: Int64] {
+        var totals: [String: Int64] = [:]
+        for event in events where !event.income && !event.budgetExcluded {
+            guard !excludedNames.contains(normalized(event.category)) else { continue }
             let day = DailySavingsCalculator.dayKey(event.date, calendar: Self.calendar)
-            if isAICost(event, categoryIDs: aiCategoryIDs) {
-                try add(event.amountCents, to: &aiCostByDay[day, default: 0])
-            } else if day <= today && !excludedNames.contains(normalized(event.category)) {
-                try add(event.amountCents, to: &eligibleByDay[day, default: 0])
-            }
+            try add(event.amountCents, to: &totals[day, default: 0])
         }
-        return (eligibleByDay, aiCostByDay)
-    }
-
-    private static func isAICost(_ event: BudgetEvent, categoryIDs: Set<String>) -> Bool {
-        event.categoryBookID == "-1" && event.categoryID.map(categoryIDs.contains) == true
+        return totals
     }
 
     private static func totalDeposits(
@@ -520,8 +483,6 @@ final class DailyBudgetStore: ObservableObject {
         let category: String
         let amountCents: Int64
         let income: Bool
-        let categoryID: String?
-        let categoryBookID: String?
         let budgetExcluded: Bool
 
         var legacyEvent: DailyAllowanceEvent {
@@ -538,7 +499,6 @@ final class DailyBudgetStore: ObservableObject {
         case invalidSwitchDay
         case invalidSourceStartDay
         case switchDayInFuture
-        case aiCategoryUnavailable
         case incomeStorageUnavailable
         case arithmeticOverflow
 
@@ -550,8 +510,6 @@ final class DailyBudgetStore: ObservableObject {
                 return "收益来源起算日期与预算切换日期不一致，原记录已保留。"
             case .switchDayInFuture:
                 return "每日预算切换日期晚于当前日期，暂时无法计算。"
-            case .aiCategoryUnavailable:
-                return "主账本 AI 分类目录尚未加载，暂时无法确认昨日 AI 成本。"
             case .incomeStorageUnavailable:
                 return "收益记录无法读取，原记录已保留，请重试。"
             case .arithmeticOverflow:

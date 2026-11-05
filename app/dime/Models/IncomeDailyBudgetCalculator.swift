@@ -18,7 +18,6 @@ public struct IncomeDailyBudgetInput: Equatable {
     public let budgetDay: String
     public let sourceDay: String
     public let income: IncomeDailyIncomeSnapshot
-    public let aiCostCents: Int64
     public let eligibleExpenseCents: Int64
     public let monthlyFixedTargetCents: Int64
 
@@ -26,14 +25,12 @@ public struct IncomeDailyBudgetInput: Equatable {
         budgetDay: String,
         sourceDay: String,
         income: IncomeDailyIncomeSnapshot,
-        aiCostCents: Int64,
         eligibleExpenseCents: Int64,
         monthlyFixedTargetCents: Int64
     ) {
         self.budgetDay = budgetDay
         self.sourceDay = sourceDay
         self.income = income
-        self.aiCostCents = aiCostCents
         self.eligibleExpenseCents = eligibleExpenseCents
         self.monthlyFixedTargetCents = monthlyFixedTargetCents
     }
@@ -45,8 +42,6 @@ public struct IncomeDailyBudgetDayResult: Equatable {
     public let incomeStatus: IncomeDailyBudgetStatus
     public let budgetStatus: IncomeDailyBudgetStatus
     public let grossIncomeCents: Int64?
-    public let aiCostCents: Int64
-    public let netIncomeCents: Int64?
     public let dailyFixedTargetCents: Int64
     public let depositCents: Int64?
     public let activeReserveCents: Int64?
@@ -96,7 +91,6 @@ public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
     case missingBudgetDay(String)
     case sourceDayMismatch(budgetDay: String, supplied: String, expected: String)
     case negativeOpeningBuffer(Int64)
-    case negativeAICost(day: String, cents: Int64)
     case negativeEligibleExpense(day: String, cents: Int64)
     case negativeFixedTarget(day: String, cents: Int64)
     case invalidCalendarMonth(String)
@@ -118,8 +112,6 @@ public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
             return "Budget day \(budgetDay) must use source day \(expected), not \(supplied)."
         case .negativeOpeningBuffer(let cents):
             return "Opening buffer must be non-negative; received \(cents) cents."
-        case .negativeAICost(let day, let cents):
-            return "AI cost for \(day) must be non-negative; received \(cents) cents."
         case .negativeEligibleExpense(let day, let cents):
             return "Eligible expense for \(day) must be non-negative; received \(cents) cents."
         case .negativeFixedTarget(let day, let cents):
@@ -193,9 +185,6 @@ public enum IncomeDailyBudgetCalculator {
                     expected: expectedSourceDay
                 )
             }
-            guard input.aiCostCents >= 0 else {
-                throw IncomeDailyBudgetCalculatorError.negativeAICost(day: input.sourceDay, cents: input.aiCostCents)
-            }
             guard input.eligibleExpenseCents >= 0 else {
                 throw IncomeDailyBudgetCalculatorError.negativeEligibleExpense(day: input.budgetDay, cents: input.eligibleExpenseCents)
             }
@@ -262,8 +251,6 @@ public enum IncomeDailyBudgetCalculator {
                     incomeStatus: .pending,
                     budgetStatus: .pending,
                     grossIncomeCents: nil,
-                    aiCostCents: input.aiCostCents,
-                    netIncomeCents: nil,
                     dailyFixedTargetCents: fixedDayTarget,
                     depositCents: nil,
                     activeReserveCents: nil,
@@ -283,25 +270,24 @@ public enum IncomeDailyBudgetCalculator {
             }
 
             let grossIncome = try checkedAdd(coWorkCents, duoCents, operation: "adding the two app incomes")
-            let incomeAfterCosts = try checkedSubtract(grossIncome, input.aiCostCents, operation: "subtracting AI costs")
-            let netIncome = max(0, incomeAfterCosts)
+            let allocatableIncome = max(0, grossIncome)
             let deposit: Int64
             let activeReserve: Int64
             let fixedReserve: Int64?
             let livingBudget: Int64?
             let budgetStatus: IncomeDailyBudgetStatus
 
-            if netIncome <= fixedDayTarget {
+            if allocatableIncome <= fixedDayTarget {
                 deposit = 0
                 activeReserve = 0
                 fixedReserve = 0
-                livingBudget = netIncome
+                livingBudget = allocatableIncome
                 budgetStatus = .ready
             } else {
-                deposit = netIncome / 2
-                activeReserve = netIncome / 10
+                deposit = allocatableIncome / 2
+                activeReserve = allocatableIncome / 10
                 let remainder = try checkedSubtract(
-                    try checkedSubtract(netIncome, deposit, operation: "subtracting deposit allocation"),
+                    try checkedSubtract(allocatableIncome, deposit, operation: "subtracting deposit allocation"),
                     activeReserve,
                     operation: "subtracting active reserve allocation"
                 )
@@ -386,8 +372,6 @@ public enum IncomeDailyBudgetCalculator {
                 incomeStatus: .ready,
                 budgetStatus: budgetStatus,
                 grossIncomeCents: grossIncome,
-                aiCostCents: input.aiCostCents,
-                netIncomeCents: netIncome,
                 dailyFixedTargetCents: fixedDayTarget,
                 depositCents: deposit,
                 activeReserveCents: activeReserve,

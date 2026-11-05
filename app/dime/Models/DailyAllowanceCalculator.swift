@@ -55,7 +55,6 @@ public enum DailyAllowanceCalculatorError: Error, Equatable, LocalizedError {
 public enum DailyAllowanceCalculator {
     /// Category names are compared after trimming surrounding whitespace and lowercasing.
     public static let defaultExcludedCategories: Set<String> = [
-        "ai",
         "住房",
         "水电煤",
         "话费网费",

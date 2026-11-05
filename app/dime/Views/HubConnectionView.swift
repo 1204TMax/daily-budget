@@ -43,7 +43,7 @@ struct HubIncomeSummaryView: View {
             }
 
             if client.isAuthenticated {
-                Text("应用报表收益，已扣平台分成；工作成本、税费另算。")
+                Text("应用报表收益已扣平台分成。")
                     .font(.system(.caption, design: .rounded))
                     .foregroundColor(Color.SubtitleText)
                     .fixedSize(horizontal: false, vertical: true)

@@ -163,7 +163,7 @@ private func testExcludedCategoriesAndNonExpenseEvents() throws {
             now: date(2025, 4, 10),
             calendar: calendar
         )
-        try expectEqual(defaultResult.eligibleExpensesBeforeTodayCents, 1_700, "default excluded categories")
+        try expectEqual(defaultResult.eligibleExpensesBeforeTodayCents, 2_700, "AI spending counts alongside other daily spending")
         try expectEqual(defaultResult.eligibleExpensesTodayCents, 500, "income and transfer do not count")
 
         let customResult = try DailyAllowanceCalculator.calculate(
@@ -173,7 +173,7 @@ private func testExcludedCategoriesAndNonExpenseEvents() throws {
             calendar: calendar,
             excludedCategories: DailyAllowanceCalculator.defaultExcludedCategories.union(["宠物"])
         )
-        try expectEqual(customResult.eligibleExpensesBeforeTodayCents, 1_000, "externally configured excluded category")
+        try expectEqual(customResult.eligibleExpensesBeforeTodayCents, 2_000, "externally configured excluded category")
     }
 
 private func testFutureEventsAreIgnored() throws {

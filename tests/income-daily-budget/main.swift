@@ -17,7 +17,6 @@ private func check(_ condition: @autoclosure () -> Bool, _ message: String) thro
 private func input(
     _ budgetDay: String,
     income: IncomeDailyIncomeSnapshot = .complete(coWorkCents: 0, duoCents: 0),
-    aiCost: Int64 = 0,
     expenses: Int64 = 0,
     fixedTarget: Int64 = 425_000,
     sourceDay: String? = nil
@@ -27,7 +26,6 @@ private func input(
         budgetDay: budgetDay,
         sourceDay: source,
         income: income,
-        aiCostCents: aiCost,
         eligibleExpenseCents: expenses,
         monthlyFixedTargetCents: fixedTarget
     )
@@ -100,7 +98,7 @@ private func expectThrows(_ operation: () throws -> Void, _ message: String) {
 }
 
 do {
-    try testNetSplitAndCentsConservation()
+    try testGrossSplitAndEligibleExpense()
     try testLowIncomeAndZeroIncome()
     try testFixedDailyRemainderAndMonthlyCap()
     try testLiveBufferAndDayCloseSettlement()
@@ -115,26 +113,26 @@ do {
     fatalError("Income daily budget test failed: \(error)")
 }
 
-private func testNetSplitAndCentsConservation() throws {
+private func testGrossSplitAndEligibleExpense() throws {
     let result = try calculate([
         input(
             "2026-11-05",
             income: .complete(coWorkCents: 30_001, duoCents: 9_999),
-            aiCost: 5_000,
+            expenses: 5_000,
             fixedTarget: 300_000
         )
     ])
     let today = result.today
     try check(today.sourceDay == "2026-11-03", "budget day must use the actual income source day two days earlier")
     try check(today.grossIncomeCents == 40_000, "sum both published app values")
-    try check(today.netIncomeCents == 35_000, "subtract the source-day AI cost once")
-    try check(today.depositCents == 17_500, "deposit half of the net income")
-    try check(today.activeReserveCents == 3_500, "active reserve is ten percent of the original net")
+    try check(today.depositCents == 20_000, "deposit half of gross income before living expenses")
+    try check(today.activeReserveCents == 4_000, "active reserve is ten percent of gross income")
     try check(today.fixedReserveCents == 10_000, "fixed reservation is limited by the daily target")
-    try check(today.livingBudgetCents == 4_000, "the remaining amount is today's living budget")
+    try check(today.livingBudgetCents == 6_000, "eligible living expenses do not reduce the starting allowance")
+    try check(today.eligibleExpenseCents == 5_000 && today.todayRemainingCents == 1_000, "eligible living expense reduces today's balance exactly once")
     try check(
-        today.depositCents! + today.activeReserveCents! + today.fixedReserveCents! + today.livingBudgetCents! == today.netIncomeCents!,
-        "all allocation cents must sum exactly to net income"
+        today.depositCents! + today.activeReserveCents! + today.fixedReserveCents! + today.livingBudgetCents! == today.grossIncomeCents!,
+        "all allocation cents must sum exactly to gross income"
     )
 
     for cents in 1...201 {
@@ -166,14 +164,14 @@ private func testLowIncomeAndZeroIncome() throws {
         input("2026-11-05", income: .complete(coWorkCents: 0, duoCents: 0), fixedTarget: 425_000)
     ], openingBuffer: 2_500).today
     try check(zero.incomeStatus == .ready && zero.budgetStatus == .ready, "a complete zero is not pending")
-    try check(zero.netIncomeCents == 0 && zero.livingBudgetCents == 0, "zero income produces a real zero allowance")
+    try check(zero.grossIncomeCents == 0 && zero.livingBudgetCents == 0, "zero income produces a real zero allowance")
     try check(zero.bufferIncludingTodayCents == 2_500, "zero income does not erase existing buffer")
 
     let negative = try calculate([
         input("2026-11-05", income: .complete(coWorkCents: -500, duoCents: 0), fixedTarget: 425_000)
     ]).today
-    try check(negative.incomeStatus == .ready && negative.netIncomeCents == 0, "negative published net is floored at zero, not treated as missing")
-    try check(negative.livingBudgetCents == 0, "negative corrected income cannot create a negative allowance")
+    try check(negative.incomeStatus == .ready && negative.grossIncomeCents == -500 && negative.livingBudgetCents == 0, "negative published refund is retained but floored at zero for allocation")
+    try check(negative.livingBudgetCents == 0, "negative gross income cannot create a negative allowance")
 }
 
 private func testFixedDailyRemainderAndMonthlyCap() throws {
@@ -276,7 +274,7 @@ private func testPendingIncomeAndMonthlyFixedUncertainty() throws {
     try check(result.days[0].incomeStatus == .pending, "incomplete app reports remain pending")
     try check(result.days[0].livingBudgetCents == nil && result.days[0].depositCents == nil, "missing income is never substituted with zero")
     try check(result.days[0].bufferThroughYesterdayCents == 1_000, "known opening remains available before the gap")
-    try check(result.days[1].incomeStatus == .ready && result.days[1].netIncomeCents == 20_000, "later complete daily split remains computable")
+    try check(result.days[1].incomeStatus == .ready && result.days[1].grossIncomeCents == 20_000, "later complete daily split remains computable")
     try check(result.days[1].budgetStatus == .pending && result.days[1].livingBudgetCents == nil, "same-month fixed cap remains pending after a missing source day")
     try check(result.days[1].bufferIncludingTodayCents == nil, "buffer stays pending after a missing day")
     try check(result.today.budgetStatus == .ready && result.today.livingBudgetCents != nil, "new month resets its fixed cap state")
@@ -292,7 +290,7 @@ private func testBackfillAndRepeatedReplay() throws {
 
     let backfilled = input("2026-11-05", income: .complete(coWorkCents: 24_000, duoCents: 0), expenses: 2_000, fixedTarget: 0)
     let revised = try calculate([backfilled, secondDay], switchDay: "2026-11-05", through: "2026-11-06", openingBuffer: 1_000)
-    try check(revised.days[0].netIncomeCents == 24_000, "a backfilled source report replaces its day")
+    try check(revised.days[0].grossIncomeCents == 24_000, "a backfilled source report replaces its day")
     try check(revised.days[1].bufferThroughYesterdayCents != initial.days[1].bufferThroughYesterdayCents, "backfill replays cumulative buffer from the opening")
 }
 
@@ -325,7 +323,7 @@ private func testInvalidOrMissingInput() throws {
 
     expectThrows({
         _ = try calculate([
-            input("2026-11-05", income: .complete(coWorkCents: 1_000, duoCents: 0), aiCost: -1)
+            input("2026-11-05", income: .complete(coWorkCents: 1_000, duoCents: 0), expenses: -1)
         ])
-    }, "AI cost cannot be negative")
+    }, "eligible expense cannot be negative")
 }
