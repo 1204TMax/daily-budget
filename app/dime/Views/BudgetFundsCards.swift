@@ -121,6 +121,9 @@ struct BudgetFundsCards: View {
             let isDepositJar = imageName == "HomeDepositJar"
             let jarWidth = geometry.size.width * (isDepositJar ? 1.50 : 1.10)
             let jarHeight = geometry.size.height * (isDepositJar ? 0.87 : 0.83)
+            let metricsWidthScale: CGFloat = imageName == "HomeFixedJar" ? 0.74 : 0.72
+            let metricsWidth = geometry.size.width * metricsWidthScale
+            let metricsBottomPadding = geometry.size.height * 0.10
 
             ZStack(alignment: .top) {
                 RoundedRectangle(cornerRadius: 21, style: .continuous)
@@ -174,12 +177,13 @@ struct BudgetFundsCards: View {
 
                     VStack(spacing: 3) {
                         content()
+                            .frame(width: metricsWidth)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .padding(.horizontal, 6)
                 .padding(.top, 6)
-                .padding(.bottom, 16)
+                .padding(.bottom, metricsBottomPadding)
 
                 RoundedRectangle(cornerRadius: 21, style: .continuous)
                     .strokeBorder(.white.opacity(0.92), lineWidth: 1.4)

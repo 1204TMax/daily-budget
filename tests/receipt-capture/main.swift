@@ -55,4 +55,49 @@ let firstTransactionID = ReceiptCaptureModel.transactionID(deduplicationID: firs
 let recapturedTransactionID = ReceiptCaptureModel.transactionID(deduplicationID: recaptured.identifier)
 expect(firstTransactionID != nil && firstTransactionID == recapturedTransactionID, "The same payment reference must produce a deterministic local transaction ID.")
 
+let pixelCaptureID = ReceiptCaptureModel.captureID(normalizedPixels: Data("fixture pixels".utf8))
+let imageRequestID = ReceiptCaptureModel.imageRequestID(pixelCaptureID: pixelCaptureID)
+expect(imageRequestID.count == 64, "The vision request ID must remain a fixed-length hash.")
+expect(imageRequestID != pixelCaptureID, "Vision cache IDs must not collide with legacy OCR pixel IDs.")
+expect(imageRequestID == ReceiptCaptureModel.imageRequestID(pixelCaptureID: pixelCaptureID), "Vision request IDs must be stable for retries.")
+
+let requestPayload = try JSONEncoder().encode(ReceiptRecognizeRequest(
+    imageDataUrl: "data:image/jpeg;base64,Zm9v",
+    captureId: imageRequestID,
+    bookId: "1",
+    capturedAt: "2026-11-05T01:00:00.000Z"
+))
+let requestObject = try JSONSerialization.jsonObject(with: requestPayload) as! [String: String]
+expect(requestObject["imageDataUrl"] == "data:image/jpeg;base64,Zm9v", "The wire request must contain the full image data URL.")
+expect(requestObject["captureId"] == imageRequestID, "The wire request must contain the mode-specific cache ID.")
+expect(requestObject["ocrText"] == nil, "The wire request must not send OCR as the model input.")
+
+let visionJSON = #"{"requestId":"vision-test-1","captureId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"ready","amountCents":1230,"categoryId":"5","bookId":"1","merchant":"星巴克","note":"购买咖啡","occurredAt":"2026-11-04T10:20:00","dateSource":"vision","model":"deepseek-flash","inputMode":"image"}"#
+let visionResponse = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(visionJSON.utf8))
+let captureDate = ISO8601DateFormatter().date(from: "2026-11-05T01:00:00Z")!
+let visionReceipt = try ReceiptCaptureModel.validateReadyResponse(
+    visionResponse,
+    expectedCaptureID: String(repeating: "a", count: 64),
+    expectedBookID: "1",
+    capturedAt: captureDate
+)
+expect(visionReceipt.amountCents == 1230, "A vision response must preserve exact integer cents.")
+expect(visionReceipt.note == "购买咖啡", "The semantic purchase description must survive native validation.")
+
+let legacyOCRJSON = #"{"requestId":"old-ocr-cache","captureId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"ready","amountCents":1230,"categoryId":"5","bookId":"1","merchant":"星巴克","note":"购买咖啡","occurredAt":"2026-11-04T10:20:00","dateSource":"ocr","model":"deepseek-flash"}"#
+let legacyOCRResponse = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(legacyOCRJSON.utf8))
+do {
+    _ = try ReceiptCaptureModel.validateReadyResponse(
+        legacyOCRResponse,
+        expectedCaptureID: String(repeating: "a", count: 64),
+        expectedBookID: "1",
+        capturedAt: captureDate
+    )
+    fatalError("A cached OCR response without an image mode must not be accepted as vision recognition.")
+} catch let error as ReceiptCaptureModelError {
+    expect(error.errorDescription?.contains("图片识别接口") == true, "A stale OCR response must produce actionable image-mode feedback.")
+} catch {
+    fatalError("A stale OCR response must fail with the image-mode validation error.")
+}
+
 print("Receipt capture model fixtures passed.")

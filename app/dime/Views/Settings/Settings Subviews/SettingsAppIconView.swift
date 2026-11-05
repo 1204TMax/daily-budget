@@ -22,7 +22,7 @@ struct SettingsAppIconView: View {
 
   let options: [AppIconBundle] = [
     AppIconBundle(
-      actualFileName: "AppIcon", exampleFileName: "BudgetAppIconPreview", displayName: "每日预算",
+      actualFileName: "AppIcon", exampleFileName: "BudgetAppIconPreview", displayName: "默认图标",
       displaySubtitle: "蓝色账本与预算符号"),
     AppIconBundle(
       actualFileName: "AppIcon1", exampleFileName: "AppIcon1_EG", displayName: "2.0 版",

@@ -1,5 +1,12 @@
 import CryptoKit
 import Foundation
+struct ReceiptRecognizeRequest: Encodable {
+    let imageDataUrl: String
+    let captureId: String
+    let bookId: String
+    let capturedAt: String
+}
+
 #if !RECEIPT_MODEL_ONLY
 import CoreData
 import ImageIO
@@ -24,6 +31,7 @@ struct ReceiptRecognizeResponse: Decodable {
     let occurredAt: String?
     let dateSource: String?
     let model: String?
+    let inputMode: String?
 }
 
 struct ValidatedReceipt {
@@ -45,6 +53,8 @@ enum ReceiptCaptureModelError: Error, LocalizedError {
     case invalidResponse
     case responseMismatch
     case unsupportedStatus
+    case unsupportedModel
+    case unsupportedInputMode
     case invalidAmount
     case invalidCategory
     case invalidBook
@@ -57,6 +67,10 @@ enum ReceiptCaptureModelError: Error, LocalizedError {
             return "截图校验失败。"
         case .invalidResponse, .responseMismatch, .unsupportedStatus:
             return "服务器返回的信息无效，本次未记账。"
+        case .unsupportedModel:
+            return "工作台没有使用 DeepSeek Flash 识别付款截图，本次未记账；请检查工作台的识别服务配置。"
+        case .unsupportedInputMode:
+            return "工作台没有确认使用截图进行图片识别，本次未记账；请检查工作台的图片识别接口。"
         case .invalidAmount:
             return "无法确认唯一且有效的付款金额，本次未记账。"
         case .invalidCategory:
@@ -78,6 +92,12 @@ enum ReceiptCaptureModel {
 
     static func captureID(normalizedPixels: Data) -> String {
         sha256Hex(normalizedPixels)
+    }
+
+    static func imageRequestID(pixelCaptureID: String) -> String {
+        var identityData = Data("com.example.personalbudget.receipt-image-request.v1\u{0}".utf8)
+        identityData.append(Data(pixelCaptureID.utf8))
+        return sha256Hex(identityData)
     }
 
     static func deduplicationKey(pixelCaptureID: String, ocrText: String) -> ReceiptDeduplicationKey {
@@ -125,9 +145,11 @@ enum ReceiptCaptureModel {
               response.bookId == expectedBookID else {
             throw response.bookId == expectedBookID ? ReceiptCaptureModelError.responseMismatch : ReceiptCaptureModelError.invalidBook
         }
-        guard response.status == "ready", response.model == "deepseek-flash" else {
+        guard response.status == "ready" else {
             throw ReceiptCaptureModelError.unsupportedStatus
         }
+        guard response.model == "deepseek-flash" else { throw ReceiptCaptureModelError.unsupportedModel }
+        guard response.inputMode == "image" else { throw ReceiptCaptureModelError.unsupportedInputMode }
         guard let amountCents = response.amountCents,
               amountCents > 0,
               amountCents <= 1_000_000_000 else {
@@ -152,7 +174,7 @@ enum ReceiptCaptureModel {
         }
 
         if let dateSource = response.dateSource,
-           dateSource != "ocr" && dateSource != "capture" {
+           dateSource != "ocr" && dateSource != "vision" && dateSource != "capture" {
             throw ReceiptCaptureModelError.invalidDate
         }
 
@@ -281,8 +303,10 @@ enum ReceiptCaptureModel {
 
 #if !RECEIPT_MODEL_ONLY
 private struct ReceiptScreenshotAnalysis: Sendable {
-    let captureID: String
+    let pixelCaptureID: String
+    let requestCaptureID: String
     let ocrText: String
+    let imageDataURL: String
 }
 
 private enum ReceiptScreenshotAnalyzer {
@@ -344,14 +368,35 @@ private enum ReceiptScreenshotAnalyzer {
         }
         var normalizedBytes = Data("\(width)x\(height):rgba8-srgb:".utf8)
         normalizedBytes.append(Data(bytes: pixels, count: bytesPerRow * height))
-        let captureID = ReceiptCaptureModel.captureID(normalizedPixels: normalizedBytes)
+        let pixelCaptureID = ReceiptCaptureModel.captureID(normalizedPixels: normalizedBytes)
+        let requestCaptureID = ReceiptCaptureModel.imageRequestID(pixelCaptureID: pixelCaptureID)
 
+        let uploadOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2_048,
+        ]
+        guard let uploadImage = CGImageSourceCreateThumbnailAtIndex(source, 0, uploadOptions as CFDictionary) else {
+            throw AnalyzerError.invalidImage
+        }
+        let jpeg = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw AnalyzerError.invalidImage
+        }
+        CGImageDestinationAddImage(destination, uploadImage, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination), jpeg.length <= 2 * 1_024 * 1_024 else {
+            throw AnalyzerError.imageTooLarge
+        }
+        let imageDataURL = "data:image/jpeg;base64," + (jpeg as Data).base64EncodedString()
+
+        // OCR is optional and only supports local transaction-reference deduplication.
+        // The provider reads the screenshot itself, including when OCR returns no text.
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["zh-Hans", "en-US"]
         request.usesLanguageCorrection = true
         let handler = VNImageRequestHandler(cgImage: normalizedImage, options: [:])
-        try handler.perform([request])
+        try? handler.perform([request])
 
         let lines = (request.results ?? []).compactMap { observation -> OCRLine? in
             guard let text = observation.topCandidates(1).first?.string,
@@ -378,9 +423,23 @@ private enum ReceiptScreenshotAnalyzer {
         let orderedText = rows.flatMap { $0.sorted(by: { $0.x < $1.x }) }
         let text = String(orderedText.map(\.text).joined(separator: "\n").prefix(maximumTextLength))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw AnalyzerError.noText }
+        return ReceiptScreenshotAnalysis(
+            pixelCaptureID: pixelCaptureID,
+            requestCaptureID: requestCaptureID,
+            ocrText: text,
+            imageDataURL: imageDataURL
+        )
+    }
 
-        return ReceiptScreenshotAnalysis(captureID: captureID, ocrText: text)
+    static func failureMessage(for error: Error) -> String {
+        switch error as? AnalyzerError {
+        case .imageTooLarge:
+            return "截图过大，无法处理；请裁剪截图后重试。"
+        case .invalidImage:
+            return "无法读取截图；请把快捷指令“截屏”动作的图片直接传给识别动作。"
+        case nil:
+            return "截图无法处理；请确认快捷指令传入了图片后重试。"
+        }
     }
 
     private struct OCRLine {
@@ -393,23 +452,27 @@ private enum ReceiptScreenshotAnalyzer {
     private enum AnalyzerError: Error {
         case imageTooLarge
         case invalidImage
-        case noText
     }
-}
-
-private struct ReceiptRecognizeRequest: Encodable {
-    let ocrText: String
-    let captureId: String
-    let bookId: String
-    let capturedAt: String
 }
 
 private enum ReceiptServiceError: Error {
     case invalidOrigin
     case invalidResponse
     case unauthorized
+    case scopeDenied
     case quotaExceeded
     case captureInProgress
+    case captureConflict
+    case invalidImage
+    case imageTooLarge
+    case invalidRequest
+    case catalogUnavailable
+    case providerUnavailable
+    case providerFailed
+    case providerTimeout
+    case resultNotSaved
+    case networkUnavailable
+    case timeout
     case httpStatus(Int)
 }
 
@@ -479,20 +542,14 @@ public final class ReceiptCapture {
                 analysisTask.cancel()
             }
         } catch {
-            return ReceiptCaptureOutcome(message: "截图无法识别，本次未上传或记账。")
+            return ReceiptCaptureOutcome(message: ReceiptScreenshotAnalyzer.failureMessage(for: error))
         }
         guard !Task.isCancelled else {
             return ReceiptCaptureOutcome(message: "已取消，本次未记账。")
         }
 
-        guard ReceiptPaymentEvidence.isSuccessfulPayment(analysis.ocrText) else {
-            return ReceiptCaptureOutcome(message: "没有确认到付款成功，本次未上传识别文字，也未记账。")
-        }
-        guard !ReceiptPaymentEvidence.containsForeignCurrency(analysis.ocrText) else {
-            return ReceiptCaptureOutcome(message: "截图显示了外币金额，本次未请求服务器识别，也未记账。")
-        }
         let deduplicationKey = ReceiptCaptureModel.deduplicationKey(
-            pixelCaptureID: analysis.captureID,
+            pixelCaptureID: analysis.pixelCaptureID,
             ocrText: analysis.ocrText
         )
         guard let transactionID = ReceiptCaptureModel.transactionID(deduplicationID: deduplicationKey.identifier) else {
@@ -512,8 +569,8 @@ public final class ReceiptCapture {
         let response: ReceiptRecognizeResponse
         do {
             response = try await recognize(
-                ocrText: analysis.ocrText,
-                captureID: analysis.captureID,
+                imageDataURL: analysis.imageDataURL,
+                captureID: analysis.requestCaptureID,
                 bookID: bookID,
                 capturedAt: capturedAt,
                 bearerToken: token
@@ -525,35 +582,61 @@ public final class ReceiptCapture {
             } catch {
                 return ReceiptCaptureOutcome(message: "工作台连接已过期，且本机凭证清理失败；本次未记账。")
             }
+        } catch ReceiptServiceError.scopeDenied {
+            return ReceiptCaptureOutcome(message: "工作台连接没有截图识别权限；请重新连接工作台后再试，本次未记账。")
         } catch ReceiptServiceError.quotaExceeded {
             return ReceiptCaptureOutcome(message: "识别服务今天的额度已用完，本次未记账。")
         } catch ReceiptServiceError.captureInProgress {
             return ReceiptCaptureOutcome(message: "服务器仍在处理这张截图；本次尚未记入本机，可稍后再次尝试。")
+        } catch ReceiptServiceError.captureConflict {
+            return ReceiptCaptureOutcome(message: "服务器已有冲突的截图记录；请重新截取付款页面后再试，本次未记账。")
+        } catch ReceiptServiceError.invalidImage {
+            return ReceiptCaptureOutcome(message: "工作台无法读取这张截图；请从快捷指令“截屏”动作直接传图，本次未记账。")
+        } catch ReceiptServiceError.imageTooLarge {
+            return ReceiptCaptureOutcome(message: "截图超出服务处理大小；请裁剪后重试，本次未记账。")
+        } catch ReceiptServiceError.invalidRequest {
+            return ReceiptCaptureOutcome(message: "截图识别请求与工作台接口不匹配；请更新 App 后重试，本次未记账。")
+        } catch ReceiptServiceError.catalogUnavailable {
+            return ReceiptCaptureOutcome(message: "工作台暂时读不到所选钱迹账本的分类；请同步账本后重试，本次未记账。")
+        } catch ReceiptServiceError.providerUnavailable {
+            return ReceiptCaptureOutcome(message: "工作台的 DeepSeek Flash 识图服务未就绪；请稍后重试，本次未记账。")
+        } catch ReceiptServiceError.providerTimeout {
+            return ReceiptCaptureOutcome(message: "DeepSeek Flash 识图超时；请稍后重试，本次未记账。")
+        } catch ReceiptServiceError.providerFailed {
+            return ReceiptCaptureOutcome(message: "DeepSeek Flash 识图暂时失败；请稍后重试，本次未记账。")
+        } catch ReceiptServiceError.resultNotSaved {
+            return ReceiptCaptureOutcome(message: "工作台没有保存本次识别结果；请稍后重试，本次未记账。")
+        } catch ReceiptServiceError.networkUnavailable {
+            return ReceiptCaptureOutcome(message: "无法连接工作台；请检查 iPhone 网络后重试，本次未记账。")
+        } catch ReceiptServiceError.timeout {
+            return ReceiptCaptureOutcome(message: "连接工作台超时；请确认网络后重试，本次未记账。")
+        } catch ReceiptServiceError.httpStatus(let status) {
+            return ReceiptCaptureOutcome(message: "工作台暂时无法识别（HTTP \(status)）；请稍后重试，本次未记账。")
         } catch {
-            return ReceiptCaptureOutcome(message: "工作台识别失败或超时，本次未记账。")
+            return ReceiptCaptureOutcome(message: "工作台识别发生未分类错误；请检查网络或稍后重试，本次未记账。")
         }
 
-        guard response.captureId == analysis.captureID,
+        guard response.captureId == analysis.requestCaptureID,
               response.bookId == bookID,
               !response.requestId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return ReceiptCaptureOutcome(message: "服务器返回的信息与本次截图不匹配，本次未记账。")
         }
+        guard response.inputMode == "image" else {
+            return ReceiptCaptureOutcome(message: ReceiptCaptureModelError.unsupportedInputMode.localizedDescription)
+        }
         guard response.status == "ready" else {
             if response.status == "needs_review" {
-                let reason = response.reason.map(ReceiptPaymentEvidence.localizedReason).flatMap { $0.isEmpty ? nil : $0 }
+                let reason = response.reason.map(ReceiptReviewReason.localizedReason).flatMap { $0.isEmpty ? nil : $0 }
                 return ReceiptCaptureOutcome(message: reason.map { "需要人工确认：\($0)。未记账。" } ?? "付款信息无法安全确认，未记账。")
             }
             return ReceiptCaptureOutcome(message: "服务器无法确认这笔付款，本次未记账。")
-        }
-        guard response.model == "deepseek-flash" else {
-            return ReceiptCaptureOutcome(message: "服务器没有提供有效的付款解析，本次未记账。")
         }
 
         let receipt: ValidatedReceipt
         do {
             receipt = try ReceiptCaptureModel.validateReadyResponse(
                 response,
-                expectedCaptureID: analysis.captureID,
+                expectedCaptureID: analysis.requestCaptureID,
                 expectedBookID: bookID,
                 capturedAt: capturedAt
             )
@@ -572,8 +655,8 @@ public final class ReceiptCapture {
             switch try save(receipt, transactionID: transactionID, in: context, catalog: .shared) {
             case .saved(let categoryName):
                 let amount = Self.money(receipt.amountCents)
-                let merchant = receipt.merchant.map { " · \($0)" } ?? ""
-                return ReceiptCaptureOutcome(message: "已记入本机账本：\(amount) · \(categoryName)\(merchant)。")
+                let description = receipt.note ?? receipt.merchant ?? categoryName
+                return ReceiptCaptureOutcome(message: "已记账：\(description) · \(amount)。")
             case .duplicate:
                 return ReceiptCaptureOutcome(message: "这张付款截图已记过，没有重复记账。")
             }
@@ -585,7 +668,7 @@ public final class ReceiptCapture {
     }
 
     private func recognize(
-        ocrText: String,
+        imageDataURL: String,
         captureID: String,
         bookID: String,
         capturedAt: Date,
@@ -596,7 +679,7 @@ public final class ReceiptCapture {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let body = ReceiptRecognizeRequest(
-            ocrText: ocrText,
+            imageDataUrl: imageDataURL,
             captureId: captureID,
             bookId: bookID,
             capturedAt: formatter.string(from: capturedAt)
@@ -604,7 +687,7 @@ public final class ReceiptCapture {
 
         var request = URLRequest(url: Self.endpoint)
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("https://hub.example.com", forHTTPHeaderField: "Origin")
@@ -616,14 +699,27 @@ public final class ReceiptCapture {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
-        configuration.timeoutIntervalForRequest = 20
-        configuration.timeoutIntervalForResource = 20
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 30
 
         let redirectPolicy = ReceiptRedirectPolicy()
         let session = URLSession(configuration: configuration, delegate: redirectPolicy, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError {
+            switch error.code {
+            case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+                throw ReceiptServiceError.networkUnavailable
+            case .timedOut:
+                throw ReceiptServiceError.timeout
+            default:
+                throw error
+            }
+        }
         guard data.count <= 256 * 1_024,
               let http = response as? HTTPURLResponse,
               http.url.map(isAllowedReceiptURL) == true else {
@@ -631,10 +727,23 @@ public final class ReceiptCapture {
         }
         if http.statusCode == 401 { throw ReceiptServiceError.unauthorized }
         if http.statusCode == 429 { throw ReceiptServiceError.quotaExceeded }
-        if http.statusCode == 409,
-           let errorPayload = try? JSONDecoder().decode(ReceiptServiceErrorPayload.self, from: data),
-           errorPayload.code == "MOBILE_CAPTURE_IN_PROGRESS" {
-            throw ReceiptServiceError.captureInProgress
+        if let errorPayload = try? JSONDecoder().decode(ReceiptServiceErrorPayload.self, from: data) {
+            switch errorPayload.code {
+            case "MOBILE_SCOPE_DENIED": throw ReceiptServiceError.scopeDenied
+            case "MOBILE_CAPTURE_IN_PROGRESS": throw ReceiptServiceError.captureInProgress
+            case "MOBILE_CAPTURE_ID_CONFLICT": throw ReceiptServiceError.captureConflict
+            case "MOBILE_CAPTURE_IMAGE_INVALID": throw ReceiptServiceError.invalidImage
+            case "MOBILE_CAPTURE_IMAGE_TOO_LARGE", "MOBILE_CAPTURE_BODY_TOO_LARGE": throw ReceiptServiceError.imageTooLarge
+            case "MOBILE_CAPTURE_JSON_INVALID", "MOBILE_CAPTURE_BODY_INVALID", "MOBILE_CAPTURE_CONTENT_TYPE_INVALID",
+                 "MOBILE_CAPTURE_ID_INVALID", "MOBILE_CAPTURE_BOOK_ID_INVALID", "MOBILE_CAPTURE_TIME_INVALID":
+                throw ReceiptServiceError.invalidRequest
+            case "MOBILE_CAPTURE_CATALOG_UNAVAILABLE": throw ReceiptServiceError.catalogUnavailable
+            case "MOBILE_CAPTURE_PROVIDER_UNAVAILABLE": throw ReceiptServiceError.providerUnavailable
+            case "MOBILE_CAPTURE_PROVIDER_TIMEOUT": throw ReceiptServiceError.providerTimeout
+            case "MOBILE_CAPTURE_PROVIDER_FAILED": throw ReceiptServiceError.providerFailed
+            case "MOBILE_CAPTURE_RESULT_NOT_SAVED": throw ReceiptServiceError.resultNotSaved
+            default: break
+            }
         }
         guard (200..<300).contains(http.statusCode) else {
             throw ReceiptServiceError.httpStatus(http.statusCode)
@@ -748,7 +857,8 @@ public final class ReceiptCapture {
     }
 
     private static func transactionNote(merchant: String?, note: String?) -> String {
-        [merchant, note]
+        if let merchant, let note, note.contains(merchant) { return note }
+        return [merchant, note]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
@@ -765,30 +875,7 @@ public final class ReceiptCapture {
     }
 }
 
-private enum ReceiptPaymentEvidence {
-    private static let successTerms = [
-        "支付成功", "付款成功", "交易成功", "已支付", "付款完成",
-        "payment successful", "payment completed", "paid successfully", "transaction successful",
-    ]
-    private static let disqualifyingTerms = [
-        "转账", "退款", "退还", "付款失败", "支付失败", "交易失败", "交易关闭", "已取消", "已撤销",
-        "transfer", "refund", "refunded", "payment failed", "transaction failed", "cancelled", "canceled", "voided",
-    ]
-    private static let foreignCurrencyTerms = [
-        "usd", "us$", "eur", "€", "gbp", "£", "hkd", "hk$", "jpy", "krw", "₩", "cad", "aud", "sgd", "twd", "nt$", "chf",
-    ]
-
-    static func isSuccessfulPayment(_ text: String) -> Bool {
-        let normalized = text.lowercased()
-        guard !disqualifyingTerms.contains(where: normalized.contains) else { return false }
-        return successTerms.contains(where: normalized.contains)
-    }
-
-    static func containsForeignCurrency(_ text: String) -> Bool {
-        let normalized = text.lowercased()
-        return foreignCurrencyTerms.contains(where: normalized.contains)
-    }
-
+private enum ReceiptReviewReason {
     static func localizedReason(_ reason: String) -> String {
         let oneLine = reason
             .replacingOccurrences(of: "\r", with: " ")
@@ -796,9 +883,14 @@ private enum ReceiptPaymentEvidence {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         switch oneLine {
         case "PAYMENT_NOT_CONFIRMED": return "未确认付款成功"
-        case "AMOUNT_AMBIGUOUS": return "金额不唯一"
         case "EXPENSE_NOT_CONFIRMED": return "无法确认这是支出"
         case "CATEGORY_NOT_CONFIRMED": return "无法确认支出分类"
+        case "CURRENCY_NOT_CONFIRMED": return "无法确认这是人民币付款"
+        case "AMOUNT_NOT_VERIFIABLE": return "无法核实付款金额"
+        case "MERCHANT_NOT_VERIFIABLE": return "无法核实商户"
+        case "NOTE_NOT_VERIFIABLE": return "无法确认消费内容"
+        case "DATE_NOT_VERIFIABLE": return "无法确认付款日期"
+        case "MODEL_RESPONSE_INVALID": return "识别结果无效"
         default: return String(oneLine.prefix(120))
         }
     }

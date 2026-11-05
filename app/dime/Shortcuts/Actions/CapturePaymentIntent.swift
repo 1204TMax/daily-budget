@@ -4,7 +4,7 @@ import Foundation
 @available(iOS 16.0, *)
 struct CapturePaymentIntent: AppIntent {
     static var title: LocalizedStringResource = "识别付款截图并记账"
-    static var description = IntentDescription("读取你刚截取的付款成功截图，在本机 OCR 后安全识别并写入本机账本。")
+    static var description = IntentDescription("把付款截图交给工作台的 DeepSeek Flash 视觉识别，再写入本机账本。")
     static var openAppWhenRun = false
 
     @Parameter(

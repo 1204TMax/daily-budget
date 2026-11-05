@@ -202,14 +202,15 @@ struct DailyAllowanceSettingsView: View {
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("每日预算")) {
-                    Text("每天按昨日收入分配生活费。")
+                Section(header: Text("生活费计算方式")) {
+                    Text("每日生活费按已确认的收入自动分配，收入变化时额度也会调整。")
                 }
-                Section(header: Text("不扣生活费的分类")) {
+                Section(header: Text("不计入生活费的支出分类")) {
+                    Text("这些分类的支出不会减少今日可用生活费。")
                     TextField("分类名称，用逗号分隔", text: $categories)
                 }
             }
-            .navigationTitle("每日预算设置")
+            .navigationTitle("生活费设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }

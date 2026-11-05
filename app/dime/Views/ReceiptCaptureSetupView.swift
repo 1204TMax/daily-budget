@@ -55,7 +55,7 @@ struct ReceiptCaptureSetupView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                Text("截图留在手机，识别文字发送到工作台用于解析；服务器不保存原文。")
+                Text("付款截图会发送到工作台，由 DeepSeek Flash 读取消费内容和金额；服务器不保存截图。")
                     .font(.system(.caption, design: .rounded))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -6,11 +6,14 @@ struct BudgetHomeHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 Text("每天向前一点")
                     .font(.system(size: 30, weight: .heavy, design: .rounded))
                     .italic()
                     .foregroundStyle(BudgetHomeStyle.headerInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .allowsTightening(true)
                     .overlay(alignment: .bottomTrailing) {
                         Capsule()
                             .fill(Color(red: 0.41, green: 0.77, blue: 0.46))
@@ -24,14 +27,9 @@ struct BudgetHomeHeader: View {
                     .foregroundStyle(Color(red: 1, green: 0.75, blue: 0.04))
                     .rotationEffect(.degrees(14))
                     .accessibilityHidden(true)
-            }
 
-            HStack(alignment: .center, spacing: 10) {
-                Text(date, formatter: Self.dateFormatter)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.43, green: 0.46, blue: 0.45))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
+
                 Button(action: onSettings) {
                     Image(systemName: "gearshape")
                         .font(.system(size: 22, weight: .medium))
@@ -43,6 +41,15 @@ struct BudgetHomeHeader: View {
                 .accessibilityLabel("设置每日预算")
             }
             .frame(height: 44)
+
+            HStack(alignment: .center, spacing: 10) {
+                Text(date, formatter: Self.dateFormatter)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.43, green: 0.46, blue: 0.45))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+            }
+            .padding(.top, 6)
             Spacer(minLength: 0)
         }
         .padding(.top, 2)

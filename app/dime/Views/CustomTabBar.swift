@@ -50,7 +50,7 @@ struct CustomTabBar: View {
                 selectedTint: BudgetHomeStyle.primaryActionGreen
             )
 
-            TabButton(image: "Log", symbol: "doc.text", title: "账单", zoomed: isZoomed, currentTab: $currentTab, selectedSymbol: "doc.text.fill")
+            TabButton(image: "Log", symbol: "doc.text", title: "账单", zoomed: isZoomed, currentTab: $currentTab)
 
             VStack(spacing: 5) {
                 Button {
@@ -96,7 +96,7 @@ struct CustomTabBar: View {
 
             TabButton(image: "Budget", symbol: "square.3.layers.3d", title: "预算", zoomed: isZoomed, currentTab: $currentTab)
 
-            TabButton(image: "Settings", symbol: "gearshape", title: "设置", zoomed: isZoomed, currentTab: $currentTab, selectedSymbol: "gearshape.fill")
+            TabButton(image: "Settings", symbol: "gearshape", title: "设置", zoomed: isZoomed, currentTab: $currentTab)
         }
         .padding(.horizontal, 15)
         .padding(.top, 14)
@@ -210,8 +210,8 @@ struct TabButton: View {
             VStack(spacing: 5) {
                 if let displaySymbol {
                     Image(systemName: displaySymbol)
-                        .font(.system(size: 26, weight: isSelected ? .semibold : .medium))
-                        .frame(width: 32, height: 32)
+                        .font(.system(size: 22, weight: isSelected ? .medium : .regular))
+                        .frame(width: 28, height: 28)
                 } else {
                     Image(image)
                         .renderingMode(.template)
@@ -223,7 +223,8 @@ struct TabButton: View {
                     .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
             }
             .animation(.easeInOut(duration: 0.3), value: currentTab)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .contentShape(Rectangle())
             .foregroundColor(
                 isSelected
                     ? selectedTint ?? Color.DarkIcon

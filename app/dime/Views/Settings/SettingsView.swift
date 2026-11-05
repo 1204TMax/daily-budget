@@ -41,7 +41,7 @@ struct SettingsView: View {
     } else if activeIcon == "AppIcon4" {
       return "经典版"
     } else {
-      return "每日预算"
+      return "默认图标"
     }
   }
 
