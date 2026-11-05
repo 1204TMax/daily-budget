@@ -434,6 +434,7 @@ public final class QianjiCategoryCatalog: ObservableObject {
     private var initialReuseBookID: String?
     private var usageCountByIdentity: [QianjiCategoryIdentity: Int] = [:]
     private var usageFilteringEnabled = false
+    private var countedHistoryRecords: Int?
 
     private struct CachedCategoryUse: Codable {
         let bookID: String
@@ -449,6 +450,7 @@ public final class QianjiCategoryCatalog: ObservableObject {
         let initialReuseBookID: String?
         let usageCounts: [CachedCategoryUse]?
         let usageFilteringEnabled: Bool?
+        let countedHistoryRecords: Int?
     }
 
     private init(defaults: UserDefaults = .standard) {
@@ -485,6 +487,7 @@ public final class QianjiCategoryCatalog: ObservableObject {
             index = restoredIndex
             mappingByIdentity = restoredMappings
             usageFilteringEnabled = payload.usageFilteringEnabled ?? false
+            countedHistoryRecords = payload.countedHistoryRecords
             usageCountByIdentity = Dictionary(uniqueKeysWithValues: (payload.usageCounts ?? []).map {
                 (QianjiCategoryIdentity(bookID: $0.bookID, categoryID: $0.categoryID), $0.count)
             })
@@ -550,7 +553,8 @@ public final class QianjiCategoryCatalog: ObservableObject {
                 usageCounts: usageCountByIdentity.map {
                     CachedCategoryUse(bookID: $0.key.bookID, categoryID: $0.key.categoryID, count: $0.value)
                 },
-                usageFilteringEnabled: usageFilteringEnabled
+                usageFilteringEnabled: usageFilteringEnabled,
+                countedHistoryRecords: countedHistoryRecords
             )
             defaults.set(try Self.makeEncoder().encode(payload), forKey: Self.cacheKey)
         } catch {
@@ -611,8 +615,12 @@ import CoreData
 
 @MainActor
 public extension QianjiCategoryCatalog {
-    /// Refresh category visibility and popularity from the complete local source mirror and local bills.
-    /// Imported Transactions are omitted because their source mirrors already count once.
+    func refreshUsageIfNeeded(context: NSManagedObjectContext) {
+        guard countedHistoryRecords == nil else { return }
+        refreshUsage(context: context)
+    }
+
+    /// Count only imported Qianji source records, one use per categorized record.
     @discardableResult
     func refreshUsage(context: NSManagedObjectContext) -> Bool {
         guard context.parent == nil, context.persistentStoreCoordinator != nil else {
@@ -633,39 +641,21 @@ public extension QianjiCategoryCatalog {
             let namespace = metadata?.value(forKey: "sourceNamespace") as? String
             let expectedSourceCount = (metadata?.value(forKey: "recordCount") as? NSNumber)?.intValue ?? 0
 
-            let sourceRequest = NSFetchRequest<NSManagedObject>(entityName: "QianjiSourceRecord")
-            sourceRequest.sortDescriptors = []
-            let allSourceRecords = try context.fetch(sourceRequest)
-            let sourceRecords = allSourceRecords.filter {
-                guard let namespace else { return false }
-                return $0.value(forKey: "sourceNamespace") as? String == namespace
-            }
-            let historyIsComplete = expectedSourceCount > 0 && sourceRecords.count == expectedSourceCount
+            guard let namespace, expectedSourceCount > 0 else { return false }
+            let sourceRequest = NSFetchRequest<NSDictionary>(entityName: "QianjiSourceRecord")
+            sourceRequest.resultType = .dictionaryResultType
+            sourceRequest.propertiesToFetch = ["bookID", "rawJSON"]
+            sourceRequest.predicate = NSPredicate(format: "sourceNamespace == %@", namespace)
+            let sourceRecords = try context.fetch(sourceRequest)
+            guard sourceRecords.count == expectedSourceCount else { return false }
 
             var directCounts: [QianjiCategoryIdentity: Int] = [:]
-            if historyIsComplete {
-                for source in sourceRecords {
-                    guard let bookID = source.value(forKey: "bookID") as? String,
-                          let rawJSON = source.value(forKey: "rawJSON") as? String,
-                          let categoryID = QianjiCategoryHistoryUsage.categoryID(from: rawJSON),
-                          index.record(bookID: bookID, categoryID: categoryID) != nil else { continue }
-                    let identity = QianjiCategoryIdentity(bookID: bookID, categoryID: categoryID)
-                    directCounts[identity, default: 0] += 1
-                }
-            }
-
-            var localIDToIdentity: [UUID: QianjiCategoryIdentity] = [:]
-            for (identity, localID) in mappingByIdentity {
-                localIDToIdentity[localID] = identity
-            }
-            let transactionRequest = NSFetchRequest<NSManagedObject>(entityName: "Transaction")
-            transactionRequest.sortDescriptors = []
-            for transaction in try context.fetch(transactionRequest) {
-                guard transaction.value(forKey: "qianjiSourceKey") == nil,
-                      let category = transaction.value(forKey: "category") as? NSManagedObject,
-                      let localID = category.value(forKey: "id") as? UUID,
-                      let identity = localIDToIdentity[localID],
-                      index.record(bookID: identity.bookID, categoryID: identity.categoryID) != nil else { continue }
+            for source in sourceRecords {
+                guard let bookID = source["bookID"] as? String,
+                      let rawJSON = source["rawJSON"] as? String,
+                      let categoryID = QianjiCategoryHistoryUsage.categoryID(from: rawJSON),
+                      index.record(bookID: bookID, categoryID: categoryID) != nil else { continue }
+                let identity = QianjiCategoryIdentity(bookID: bookID, categoryID: categoryID)
                 directCounts[identity, default: 0] += 1
             }
 
@@ -677,21 +667,19 @@ public extension QianjiCategoryCatalog {
             // Prune unused rows only after verifying a complete source snapshot. Any link protects
             // the row because Category has cascade relationships in the app's Core Data model.
             var deletedLocalIDs = Set<UUID>()
-            if historyIsComplete {
-                let categoryRequest = NSFetchRequest<NSManagedObject>(entityName: "Category")
-                categoryRequest.sortDescriptors = []
-                let localCategories = try context.fetch(categoryRequest)
-                let protectedLocalIDs = Set(mappingByIdentity.compactMap { identity, localID in
-                    totals[identity, default: 0] > 0 ? localID : nil
-                })
-                for object in localCategories {
-                    if let localID = object.value(forKey: "id") as? UUID,
-                       protectedLocalIDs.contains(localID) { continue }
-                    guard !Self.categoryHasRelatedData(object) else { continue }
-                    context.delete(object)
-                    if let localID = object.value(forKey: "id") as? UUID {
-                        deletedLocalIDs.insert(localID)
-                    }
+            let categoryRequest = NSFetchRequest<NSManagedObject>(entityName: "Category")
+            categoryRequest.sortDescriptors = []
+            let localCategories = try context.fetch(categoryRequest)
+            let protectedLocalIDs = Set(mappingByIdentity.compactMap { identity, localID in
+                totals[identity, default: 0] > 0 ? localID : nil
+            })
+            for object in localCategories {
+                if let localID = object.value(forKey: "id") as? UUID,
+                   protectedLocalIDs.contains(localID) { continue }
+                guard !Self.categoryHasRelatedData(object) else { continue }
+                context.delete(object)
+                if let localID = object.value(forKey: "id") as? UUID {
+                    deletedLocalIDs.insert(localID)
                 }
             }
 
@@ -705,7 +693,8 @@ public extension QianjiCategoryCatalog {
 
             mappingByIdentity = mappingByIdentity.filter { !deletedLocalIDs.contains($0.value) }
             usageCountByIdentity = totals
-            usageFilteringEnabled = historyIsComplete
+            usageFilteringEnabled = true
+            countedHistoryRecords = expectedSourceCount
             updateVisibleCategories()
             persistSelection()
             errorMessage = nil
@@ -829,7 +818,8 @@ public extension QianjiCategoryCatalog {
                     usageCounts: usageCountByIdentity.map {
                         CachedCategoryUse(bookID: $0.key.bookID, categoryID: $0.key.categoryID, count: $0.value)
                     },
-                    usageFilteringEnabled: usageFilteringEnabled
+                    usageFilteringEnabled: usageFilteringEnabled,
+                    countedHistoryRecords: countedHistoryRecords
                 )
                 cacheData = try Self.makeEncoder().encode(payload)
                 try child.save()

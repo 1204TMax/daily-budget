@@ -319,7 +319,7 @@ final class HubIncomeClient: ObservableObject {
             isAuthenticated = true
             await refresh()
             await prepareMobileSession()
-            await refreshCategories()
+            if !QianjiCategoryCatalog.shared.isLoaded { await refreshCategories() }
         } catch {
             guard sessionVersion == version else { return }
             clearSession()

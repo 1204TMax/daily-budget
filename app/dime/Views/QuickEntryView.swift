@@ -133,7 +133,6 @@ struct QuickEntryView: View {
         }
         .background(background.ignoresSafeArea())
         .onAppear {
-            _ = catalog.refreshUsage(context: context)
             selectDefaultCategoryIfNeeded()
         }
         .onChange(of: income) { _ in
@@ -187,17 +186,21 @@ struct QuickEntryView: View {
             typeSelector
                 .frame(maxWidth: 300)
 
-            Button {
-                requestCategorySync()
-            } label: {
-                Image(systemName: "plus.circle")
-                    .font(.system(size: 25, weight: .regular))
-                    .foregroundColor(Color(uiColor: .secondaryLabel))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if !catalog.isLoaded {
+                Button {
+                    requestCategorySync()
+                } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: 25, weight: .regular))
+                        .foregroundColor(Color(uiColor: .secondaryLabel))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("同步钱迹分类")
+            } else {
+                Color.clear.frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("同步钱迹分类")
         }
         .padding(.horizontal, 13)
         .frame(height: 56)
@@ -304,7 +307,7 @@ struct QuickEntryView: View {
                 Text("正在加载钱迹分类…")
                     .font(.system(size: 14, design: .rounded))
                     .foregroundColor(Color(uiColor: .secondaryLabel))
-            } else if !hubClient.isAuthenticated {
+            } else if !catalog.isLoaded && !hubClient.isAuthenticated {
                 Image(systemName: "link")
                     .font(.system(size: 22))
                     .foregroundColor(Color(uiColor: .tertiaryLabel))
@@ -324,10 +327,12 @@ struct QuickEntryView: View {
                     .font(.system(size: 14, design: .rounded))
                     .foregroundColor(Color(uiColor: .secondaryLabel))
                     .multilineTextAlignment(.center)
-                Button("同步钱迹分类") { requestCategorySync() }
-                    .font(.system(size: 14, weight: .medium, design: .rounded))
-                    .foregroundColor(tint)
-                    .frame(minHeight: 44)
+                if !catalog.isLoaded {
+                    Button("同步钱迹分类") { requestCategorySync() }
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .foregroundColor(tint)
+                        .frame(minHeight: 44)
+                }
             }
         }
         .frame(maxWidth: .infinity, minHeight: 128)
@@ -598,7 +603,6 @@ struct QuickEntryView: View {
                 return
             }
 
-            _ = catalog.refreshUsage(context: context)
 
             if keepOpen {
                 amount.reset()

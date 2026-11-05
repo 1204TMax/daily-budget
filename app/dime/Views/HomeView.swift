@@ -184,11 +184,11 @@ struct HomeView: View {
         }
         .task {
             await qianjiMigration.bootstrapIfPresent(context: moc)
-            _ = QianjiCategoryCatalog.shared.refreshUsage(context: moc)
+            QianjiCategoryCatalog.shared.refreshUsageIfNeeded(context: moc)
             DailyBudgetStore.shared.start(context: moc)
             IncomeSavingsLedger.shared.refresh()
             if hubClient.isAuthenticated {
-                await hubClient.refreshCategories()
+                if !QianjiCategoryCatalog.shared.isLoaded { await hubClient.refreshCategories() }
                 await hubClient.refresh()
             }
         }
