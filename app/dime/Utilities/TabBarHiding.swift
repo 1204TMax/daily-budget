@@ -10,7 +10,13 @@ import Foundation
 class TabBarManager: ObservableObject {
     @Published var hideTab = false
     @Published var inNavigationLink = false
-    var shouldOpenQuickEntryOnLaunch = true
+    enum QuickEntryLaunch {
+        case waitingForForeground
+        case inForeground
+        case finished
+    }
+
+    var quickEntryLaunch = QuickEntryLaunch.waitingForForeground
 
     func navigationHideTab() {
         inNavigationLink = true

@@ -94,15 +94,17 @@ struct CustomTabBar: View {
         .padding(.bottom, bottomEdge - 10)
         .frame(maxWidth: .infinity)
         .background(Color(red: 0.99, green: 0.985, blue: 1), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .onAppear {
-            updateEmptyPulse()
-            DispatchQueue.main.async { openQuickEntryOnLaunchIfReady() }
+        .onAppear { updateEmptyPulse() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active, tabBarManager.quickEntryLaunch != .finished else { return }
+            tabBarManager.quickEntryLaunch = .inForeground
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            openQuickEntryOnLaunchIfReady()
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .background {
-                tabBarManager.shouldOpenQuickEntryOnLaunch = false
-            } else if phase == .active {
-                openQuickEntryOnLaunchIfReady()
+            if phase == .background, tabBarManager.quickEntryLaunch == .inForeground {
+                tabBarManager.quickEntryLaunch = .finished
             }
         }
         .onChange(of: appLockVM.isAppUnLocked) { unlocked in
@@ -125,7 +127,7 @@ struct CustomTabBar: View {
         }
         .onChange(of: addTransaction) { isPresented in
             if isPresented {
-                tabBarManager.shouldOpenQuickEntryOnLaunch = false
+                tabBarManager.quickEntryLaunch = .finished
                 countAtPresentation = confetti ? transactionCount() : nil
             }
         }
@@ -145,10 +147,10 @@ struct CustomTabBar: View {
     }
 
     private func openQuickEntryOnLaunchIfReady() {
-        guard tabBarManager.shouldOpenQuickEntryOnLaunch,
+        guard tabBarManager.quickEntryLaunch == .inForeground,
               scenePhase == .active,
               !appLockVM.isAppLockEnabled || appLockVM.isAppUnLocked else { return }
-        tabBarManager.shouldOpenQuickEntryOnLaunch = false
+        tabBarManager.quickEntryLaunch = .finished
         addTransaction = true
     }
 
