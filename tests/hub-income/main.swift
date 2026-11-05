@@ -20,6 +20,7 @@ let pendingDay = HubIncomeDaySnapshot(day: "2026-11-04", reports: [
     ),
     .duo: pending,
 ])
+precondition(pendingDay.hasPublishedIncome)
 precondition(!pendingDay.isComplete)
 precondition(pendingDay.totalCents == nil)
 
@@ -65,6 +66,7 @@ let reportedZeros = HubIncomeDaySnapshot(day: "2026-11-04", reports: [
         state: .reported
     ),
 ])
+precondition(reportedZeros.hasPublishedIncome)
 precondition(reportedZeros.isComplete)
 precondition(reportedZeros.totalCents == 0)
 
@@ -108,6 +110,7 @@ let missingDay = HubIncomeDaySnapshot(day: "2026-11-04", reports: [
     .cowork: missing,
     .duo: pending,
 ])
+precondition(!missingDay.hasPublishedIncome)
 precondition(!missingDay.isComplete)
 precondition(missingDay.totalCents == nil)
 

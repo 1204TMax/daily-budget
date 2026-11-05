@@ -2,6 +2,7 @@ import SwiftUI
 
 struct IncomeBreakdownView: View {
     let day: String
+    let usedForToday: Bool
 
     @EnvironmentObject var client: HubIncomeClient
     @Environment(\.dismiss) private var dismiss
@@ -18,7 +19,7 @@ struct IncomeBreakdownView: View {
                         Text("收益日期  \(day)")
                             .font(.system(.headline, design: .rounded).weight(.semibold))
                             .foregroundColor(Color.PrimaryText)
-                        Text("昨晚更新的这期收益，用于今天的预算。")
+                        Text(usedForToday ? "这期收益用于今天的预算。" : "这期收益用于明天的预算。")
                             .font(.system(.subheadline, design: .rounded))
                             .foregroundColor(Color.SubtitleText)
                             .fixedSize(horizontal: false, vertical: true)

@@ -7,8 +7,10 @@ struct DailyAllowanceView: View {
     @ObservedObject private var budgetStore = DailyBudgetStore.shared
     @ObservedObject private var incomeSavings = IncomeSavingsLedger.shared
     @EnvironmentObject private var hubClient: HubIncomeClient
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var qianjiMigration = QianjiMigration.shared
     @State private var now = Date()
+    @State private var lastEveningIncomeCheck: Date?
     @State private var showSettings = false
     @State private var showCalculation = false
     @State private var showFixedFundingSettings = false
@@ -19,13 +21,22 @@ struct DailyAllowanceView: View {
     let onShowLog: () -> Void
     let onShowInsights: () -> Void
 
-    private var incomeDataDay: String {
-        let date = DailyBudgetStore.calendar.date(byAdding: .day, value: -2, to: now)!
-        return DailySavingsCalculator.dayKey(date, calendar: DailyBudgetStore.calendar)
+    private var yesterday: String { dayKey(daysAgo: 1) }
+    private var budgetSourceDay: String { dayKey(daysAgo: 2) }
+
+    private var displayedIncome: HubIncomeDaySnapshot {
+        let latest = hubClient.daySnapshot(for: yesterday)
+        return latest.hasPublishedIncome ? latest : hubClient.daySnapshot(for: budgetSourceDay)
+    }
+
+    private func dayKey(daysAgo: Int) -> String {
+        let calendar = DailyBudgetStore.calendar
+        let date = calendar.date(byAdding: .day, value: -daysAgo, to: now)!
+        return DailySavingsCalculator.dayKey(date, calendar: calendar)
     }
 
     private var incomeText: String {
-        hubClient.daySnapshot(for: incomeDataDay).totalCents.map { BudgetHomeStyle.amount($0) } ?? "待更新"
+        displayedIncome.totalCents.map { BudgetHomeStyle.amount($0) } ?? "待更新"
     }
 
     var body: some View {
@@ -68,26 +79,43 @@ struct DailyAllowanceView: View {
             FixedFundingSettingsView(ledger: incomeSavings)
         }
         .sheet(isPresented: $showIncome) {
-            IncomeBreakdownView(day: incomeDataDay).environmentObject(hubClient)
+            IncomeBreakdownView(
+                day: displayedIncome.day,
+                usedForToday: displayedIncome.day == budgetSourceDay
+            ).environmentObject(hubClient)
         }
         .alert("今日额度怎么算", isPresented: $showCalculation) {
             Button("明白了", role: .cancel) {}
         } message: {
             Text("昨晚更新的收益扣除同收益日 AI 成本后，50%存款，10%预留备用，再预留下月固定开销，余下是今天的生活费。收入不够当天固定预留时，全部用于生活。今天没花完的生活费，零点后计入累计。")
         }
-        .task(id: incomeDataDay) { await hubClient.refresh(day: incomeDataDay) }
+        .task(id: budgetSourceDay) { await hubClient.refresh(day: budgetSourceDay) }
         .refreshable {
             await hubClient.refresh()
-            await hubClient.refresh(day: incomeDataDay)
+            if !hubClient.daySnapshot(for: yesterday).isComplete {
+                await hubClient.refresh(day: yesterday)
+            }
             budgetStore.refresh()
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) {
             now = $0
             budgetStore.refresh(now: $0)
+            checkEveningIncome(at: $0)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             now = Date()
         }
+    }
+
+    private func checkEveningIncome(at time: Date) {
+        let day = yesterday
+        guard scenePhase == .active,
+              hubClient.isAuthenticated,
+              DailyBudgetStore.calendar.component(.hour, from: time) >= 20,
+              !hubClient.daySnapshot(for: day).isComplete,
+              lastEveningIncomeCheck.map({ time.timeIntervalSince($0) >= 5 * 60 }) ?? true else { return }
+        lastEveningIncomeCheck = time
+        Task { await hubClient.refresh(day: day) }
     }
 }
 

@@ -99,6 +99,10 @@ struct HubIncomeDaySnapshot: Equatable, Sendable {
     let totalCents: Int64?
     let isComplete: Bool
 
+    var hasPublishedIncome: Bool {
+        reports.values.contains { $0.state == .reported && $0.dataDate == day && $0.value != nil }
+    }
+
     init(day: String, reports: [HubIncomeApp: HubIncomeReport]) {
         self.day = day
         var completeReports: [HubIncomeApp: HubIncomeReport] = [:]
