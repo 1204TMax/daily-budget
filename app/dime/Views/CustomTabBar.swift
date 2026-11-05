@@ -22,9 +22,8 @@ struct CustomTabBar: View {
 
     @State var checkingFace: Bool = false
 
-    @FetchRequest(sortDescriptors: []) private var transactions: FetchedResults<Transaction>
-
-    @State var count = 0
+    @Environment(\.managedObjectContext) private var context
+    @State private var countAtPresentation: Int?
     @Binding var counter: Int
 
     var launchAdd: Bool
@@ -85,13 +84,6 @@ struct CustomTabBar: View {
                 .position(x: 40, y: 3)
                 .allowsHitTesting(false)
             }
-            .onAppear {
-                if transactions.isEmpty {
-                    withAnimation(.easeInOut(duration: 1.9).repeatForever(autoreverses: false)) {
-                        self.animate.toggle()
-                    }
-                }
-            }
             .accessibilityLabel("Add New Transaction")
 
             TabButton(image: "Budget", symbol: "square.3.layers.3d", title: "预算", zoomed: isZoomed, currentTab: $currentTab)
@@ -104,6 +96,7 @@ struct CustomTabBar: View {
         .frame(maxWidth: .infinity)
         .background(Color(red: 0.99, green: 0.985, blue: 1), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .onAppear {
+            updateEmptyPulse()
             guard !didOpenOnLaunch else { return }
             didOpenOnLaunch = true
             if !appLockVM.isAppLockEnabled || appLockVM.isAppUnLocked {
@@ -121,10 +114,8 @@ struct CustomTabBar: View {
             if unlocked { addTransaction = true }
         }
         .fullScreenCover(isPresented: $addTransaction, onDismiss: {
-            if confetti {
-                if count != transactions.count {
-                    counter += 1
-                }
+            if confetti, let countAtPresentation, let count = transactionCount(), countAtPresentation != count {
+                counter += 1
             }
 
             if firstLaunch {
@@ -137,17 +128,11 @@ struct CustomTabBar: View {
         .onChange(of: launchAdd) { _ in
             addTransaction = true
         }
-        .onChange(of: addTransaction) { _ in
-            if addTransaction {
-                count = transactions.count
-            }
+        .onChange(of: addTransaction) { isPresented in
+            if isPresented { countAtPresentation = confetti ? transactionCount() : nil }
         }
-        .onChange(of: transactions.count) { _ in
-            if !transactions.isEmpty {
-                self.animate = false
-            } else {
-                self.animate = true
-            }
+        .onReceive(NotificationCenter.default.publisher(for: NSManagedObjectContext.didSaveObjectsNotification, object: context)) { _ in
+            updateEmptyPulse()
         }
         .onOpenURL { url in
             guard
@@ -158,6 +143,22 @@ struct CustomTabBar: View {
             }
 
             addTransaction = true
+        }
+    }
+
+    private func transactionCount() -> Int? {
+        try? context.count(for: Transaction.fetchRequest())
+    }
+
+    private func updateEmptyPulse() {
+        let shouldAnimate = transactionCount() == 0
+        guard shouldAnimate != animate else { return }
+        if shouldAnimate {
+            withAnimation(.easeInOut(duration: 1.9).repeatForever(autoreverses: false)) {
+                animate = true
+            }
+        } else {
+            animate = false
         }
     }
 }

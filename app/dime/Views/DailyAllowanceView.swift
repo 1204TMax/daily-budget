@@ -1,5 +1,4 @@
 import Combine
-import CoreData
 import SwiftUI
 
 /// Personal fork: an allowance is a spending plan, not the balance of a bank account.
@@ -8,7 +7,6 @@ struct DailyAllowanceView: View {
     @ObservedObject private var budgetStore = DailyBudgetStore.shared
     @ObservedObject private var incomeSavings = IncomeSavingsLedger.shared
     @EnvironmentObject private var hubClient: HubIncomeClient
-    @Environment(\.managedObjectContext) private var context
     @ObservedObject private var qianjiMigration = QianjiMigration.shared
     @State private var now = Date()
     @State private var showSettings = false
@@ -77,11 +75,7 @@ struct DailyAllowanceView: View {
         } message: {
             Text("昨晚更新的收益扣除同收益日 AI 成本后，50%存款，10%预留备用，再预留下月固定开销，余下是今天的生活费。收入不够当天固定预留时，全部用于生活。今天没花完的生活费，零点后计入累计。")
         }
-        .onAppear { budgetStore.start(context: context) }
-        .task(id: incomeDataDay) {
-            await hubClient.refresh(day: incomeDataDay)
-            budgetStore.refresh()
-        }
+        .task(id: incomeDataDay) { await hubClient.refresh(day: incomeDataDay) }
         .refreshable {
             await hubClient.refresh()
             await hubClient.refresh(day: incomeDataDay)
@@ -132,7 +126,6 @@ private struct BudgetHomeBackdrop: View {
 @MainActor
 struct DailyAllowanceInlineBalance: View {
     @ObservedObject private var store = DailyBudgetStore.shared
-    @Environment(\.managedObjectContext) private var context
 
     var body: some View {
         Text(store.todayRemainingCents.map { "今天还能花 \(BudgetHomeStyle.amount($0))" } ?? "今天额度待更新")
@@ -142,7 +135,6 @@ struct DailyAllowanceInlineBalance: View {
             .lineLimit(1)
             .minimumScaleFactor(0.75)
             .accessibilityIdentifier("entryTodayRemainingAmount")
-            .onAppear { store.start(context: context) }
     }
 }
 

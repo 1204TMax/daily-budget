@@ -48,22 +48,22 @@ final class DailyBudgetStore: ObservableObject {
     private init() {}
 
     func start(context: NSManagedObjectContext) {
-        if self.context == nil {
-            self.context = context
-            for name in [
-                NSManagedObjectContext.didSaveObjectsNotification,
-                UIApplication.willEnterForegroundNotification,
-                UIApplication.significantTimeChangeNotification,
-                UserDefaults.didChangeNotification
-            ] {
-                observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    Task { @MainActor in self?.scheduleRefresh() }
-                })
-            }
-            ledgerSubscription = IncomeSavingsLedger.shared.objectWillChange
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.scheduleRefresh() }
+        guard self.context == nil else { return }
+
+        self.context = context
+        for name in [
+            NSManagedObjectContext.didSaveObjectsNotification,
+            UIApplication.significantTimeChangeNotification,
+            UserDefaults.didChangeNotification
+        ] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.scheduleRefresh() }
+            })
         }
+        ledgerSubscription = IncomeSavingsLedger.shared.$totalSavedCents
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.scheduleRefresh() }
         refresh(now: Date())
     }
 
@@ -86,20 +86,28 @@ final class DailyBudgetStore: ObservableObject {
                 baseState = DailySavingsState(startDay: switchDay, monthlyBudgetCents: monthlyBudgetCents)
             }
 
+            let switchSourceDate = try Self.date(for: switchSourceDay)
+            let legacyMonthStart = try? Self.date(for: "\(baseState.startDay.prefix(7))-01")
+            let earliestEventDate = min(legacyMonthStart ?? switchSourceDate, switchSourceDate)
+
             try persistSourceStartDay(switchSourceDay)
             if defaults.string(forKey: IncomeSavingsLedger.startDayKey) == nil {
                 defaults.set(baseState.startDay, forKey: IncomeSavingsLedger.startDayKey)
             }
 
-            let budgetEvents = try events(context: context)
-            let legacyEvents = budgetEvents.filter { !$0.budgetExcluded }.map(\.legacyEvent)
+            let budgetEvents = try events(context: context, from: earliestEventDate, through: now)
             let exclusions = Set((defaults.string(forKey: "dailyExcludedCategories")
                 ?? "ai,住房,水电煤,话费网费,社保,Rent,Utilities")
                 .split(separator: ",")
                 .map { Self.normalized(String($0)) })
 
-            var openingState = baseState
             let switchDate = try Self.date(for: switchDay)
+            let legacyEvents = budgetEvents.compactMap { event -> DailyAllowanceEvent? in
+                guard !event.budgetExcluded, !event.income, event.date <= switchDate else { return nil }
+                return event.legacyEvent
+            }
+
+            var openingState = baseState
             let legacyAtSwitch = try DailySavingsCalculator.calculate(
                 state: &openingState,
                 monthlyBudgetCents: monthlyBudgetCents,
@@ -117,14 +125,14 @@ final class DailyBudgetStore: ObservableObject {
 
             let aiCategoryIDs = try Self.aiCategoryIDs()
             let excludedNames = exclusions
-            let expenseByDay = try Self.expenseTotals(
+            let expenses = try Self.expenseTotals(
                 in: budgetEvents,
                 through: today,
                 now: now,
                 excludedNames: excludedNames,
                 aiCategoryIDs: aiCategoryIDs
             )
-            todaySpentCents = expenseByDay[today] ?? 0
+            todaySpentCents = expenses.eligibleByDay[today] ?? 0
 
             var inputs: [IncomeDailyBudgetInput] = []
             for budgetDay in try Self.days(from: switchDay, through: today) {
@@ -142,13 +150,8 @@ final class DailyBudgetStore: ObservableObject {
                     budgetDay: budgetDay,
                     sourceDay: sourceDay,
                     income: income,
-                    aiCostCents: try Self.totalAIExpense(
-                        in: budgetEvents,
-                        on: sourceDay,
-                        through: now,
-                        aiCategoryIDs: aiCategoryIDs
-                    ),
-                    eligibleExpenseCents: expenseByDay[budgetDay] ?? 0,
+                    aiCostCents: expenses.aiCostByDay[sourceDay] ?? 0,
+                    eligibleExpenseCents: expenses.eligibleByDay[budgetDay] ?? 0,
                     monthlyFixedTargetCents: target
                 ))
             }
@@ -221,19 +224,65 @@ final class DailyBudgetStore: ObservableObject {
         return directory.appendingPathComponent("DailySavingsState.json")
     }
 
-    private func events(context: NSManagedObjectContext) throws -> [BudgetEvent] {
-        let transactions = try context.fetch(NSFetchRequest<Transaction>(entityName: "Transaction"))
-        let sources = try context.fetch(NSFetchRequest<NSManagedObject>(entityName: "QianjiSourceRecord"))
+    private func events(
+        context: NSManagedObjectContext,
+        from earliestDate: Date,
+        through now: Date
+    ) throws -> [BudgetEvent] {
         let metadataRequest = NSFetchRequest<NSManagedObject>(entityName: "QianjiImportMetadata")
         metadataRequest.sortDescriptors = [NSSortDescriptor(key: "generatedAt", ascending: false)]
         metadataRequest.fetchLimit = 1
         let metadata = try context.fetch(metadataRequest).first
         let primary = metadata?.value(forKey: "primaryBookID") as? String
         let namespace = metadata?.value(forKey: "sourceNamespace") as? String
+
+        let transactionRequest = NSFetchRequest<Transaction>(entityName: "Transaction")
+        let inBudgetWindow = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            NSPredicate(format: "date >= %@", earliestDate as NSDate),
+            NSPredicate(format: "date <= %@", now as NSDate)
+        ])
+        let nativeMissingDate = NSPredicate(format: "qianjiSourceKey == nil AND date == nil")
+        transactionRequest.predicate = NSCompoundPredicate(orPredicateWithSubpredicates: [
+            inBudgetWindow,
+            nativeMissingDate
+        ])
+        let transactions = try context.fetch(transactionRequest)
         let catalog = QianjiCategoryCatalog.shared
         let byID = Dictionary(transactions.compactMap { transaction in
             transaction.id.map { ($0, transaction) }
         }, uniquingKeysWith: { first, _ in first })
+
+        var projectedSources: [NSDictionary] = []
+        var rawSources: [NSDictionary] = []
+        if let primary, let namespace {
+            let scope = NSPredicate(
+                format: "sourceNamespace == %@ AND bookID == %@ AND currencyCode == %@",
+                namespace,
+                primary,
+                "CNY"
+            )
+
+            let projectedRequest = NSFetchRequest<NSDictionary>(entityName: "QianjiSourceRecord")
+            projectedRequest.resultType = .dictionaryResultType
+            projectedRequest.propertiesToFetch = ["projectionID", "budgetExcluded"]
+            projectedRequest.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                scope,
+                NSPredicate(format: "projectionID != nil")
+            ])
+            projectedSources = try context.fetch(projectedRequest)
+
+            let rawRequest = NSFetchRequest<NSDictionary>(entityName: "QianjiSourceRecord")
+            rawRequest.resultType = .dictionaryResultType
+            rawRequest.propertiesToFetch = [
+                "budgetExpenseCents", "occurredAt", "categoryName", "rawJSON", "budgetExcluded"
+            ]
+            rawRequest.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                scope,
+                NSPredicate(format: "projectionID == nil AND budgetExpenseCents > 0"),
+                NSPredicate(format: "occurredAt >= %@ AND occurredAt <= %@", earliestDate as NSDate, now as NSDate)
+            ])
+            rawSources = try context.fetch(rawRequest)
+        }
 
         func makeEvent(
             date: Date,
@@ -274,39 +323,37 @@ final class DailyBudgetStore: ObservableObject {
             ))
         }
 
-        for source in sources {
-            guard let primary, let namespace,
-                  source.value(forKey: "sourceNamespace") as? String == namespace,
-                  source.value(forKey: "bookID") as? String == primary,
-                  source.value(forKey: "currencyCode") as? String == "CNY" else { continue }
-            let budgetExcluded = (source.value(forKey: "budgetExcluded") as? NSNumber)?.boolValue == true
-            if let id = source.value(forKey: "projectionID") as? UUID {
-                guard let transaction = byID[id], let date = transaction.date else { continue }
-                let categoryRecord = transaction.category.flatMap { catalog.record(for: $0) }
-                values.append(try makeEvent(
-                    date: date,
-                    category: transaction.category?.name ?? "未分类",
-                    amount: transaction.amount,
-                    income: transaction.income,
-                    categoryID: categoryRecord?.id,
-                    categoryBookID: categoryRecord?.bookId,
-                    budgetExcluded: budgetExcluded
-                ))
-            } else {
-                let amount = (source.value(forKey: "budgetExpenseCents") as? NSNumber)?.int64Value ?? 0
-                guard amount > 0, let date = source.value(forKey: "occurredAt") as? Date else { continue }
-                let rawJSON = source.value(forKey: "rawJSON") as? String ?? ""
-                let categoryID = QianjiCategoryHistoryUsage.categoryID(from: rawJSON)
-                values.append(BudgetEvent(
-                    date: date,
-                    category: source.value(forKey: "categoryName") as? String ?? "未分类",
-                    amountCents: amount,
-                    income: false,
-                    categoryID: categoryID,
-                    categoryBookID: categoryID == nil ? nil : primary,
-                    budgetExcluded: budgetExcluded
-                ))
-            }
+        for source in projectedSources {
+            guard let id = source["projectionID"] as? UUID,
+                  let transaction = byID[id], let date = transaction.date else { continue }
+            let categoryRecord = transaction.category.flatMap { catalog.record(for: $0) }
+            values.append(try makeEvent(
+                date: date,
+                category: transaction.category?.name ?? "未分类",
+                amount: transaction.amount,
+                income: transaction.income,
+                categoryID: categoryRecord?.id,
+                categoryBookID: categoryRecord?.bookId,
+                budgetExcluded: (source["budgetExcluded"] as? NSNumber)?.boolValue == true
+            ))
+        }
+
+        for source in rawSources {
+            guard let primary,
+                  let date = source["occurredAt"] as? Date else { continue }
+            let amount = (source["budgetExpenseCents"] as? NSNumber)?.int64Value ?? 0
+            guard amount > 0 else { continue }
+            let rawJSON = source["rawJSON"] as? String ?? ""
+            let categoryID = QianjiCategoryHistoryUsage.categoryID(from: rawJSON)
+            values.append(BudgetEvent(
+                date: date,
+                category: source["categoryName"] as? String ?? "未分类",
+                amountCents: amount,
+                income: false,
+                categoryID: categoryID,
+                categoryBookID: categoryID == nil ? nil : primary,
+                budgetExcluded: (source["budgetExcluded"] as? NSNumber)?.boolValue == true
+            ))
         }
         return values
     }
@@ -334,33 +381,18 @@ final class DailyBudgetStore: ObservableObject {
         now: Date,
         excludedNames: Set<String>,
         aiCategoryIDs: Set<String>
-    ) throws -> [String: Int64] {
-        var totals: [String: Int64] = [:]
+    ) throws -> (eligibleByDay: [String: Int64], aiCostByDay: [String: Int64]) {
+        var eligibleByDay: [String: Int64] = [:]
+        var aiCostByDay: [String: Int64] = [:]
         for event in events where !event.income && !event.budgetExcluded && event.date <= now {
             let day = DailySavingsCalculator.dayKey(event.date, calendar: Self.calendar)
-            guard day <= today,
-                  !excludedNames.contains(normalized(event.category)),
-                  !isAICost(event, categoryIDs: aiCategoryIDs) else { continue }
-            try add(event.amountCents, to: &totals[day, default: 0])
+            if isAICost(event, categoryIDs: aiCategoryIDs) {
+                try add(event.amountCents, to: &aiCostByDay[day, default: 0])
+            } else if day <= today && !excludedNames.contains(normalized(event.category)) {
+                try add(event.amountCents, to: &eligibleByDay[day, default: 0])
+            }
         }
-        return totals
-    }
-
-    private static func totalAIExpense(
-        in events: [BudgetEvent],
-        on sourceDay: String,
-        through now: Date,
-        aiCategoryIDs: Set<String>
-    ) throws -> Int64 {
-        var total: Int64 = 0
-        for event in events where !event.income && !event.budgetExcluded && event.date <= now {
-            guard DailySavingsCalculator.dayKey(event.date, calendar: Self.calendar) == sourceDay,
-                  isAICost(event, categoryIDs: aiCategoryIDs) else { continue }
-            let next = total.addingReportingOverflow(event.amountCents)
-            guard !next.overflow else { throw StoreError.arithmeticOverflow }
-            total = next.partialValue
-        }
-        return total
+        return (eligibleByDay, aiCostByDay)
     }
 
     private static func isAICost(_ event: BudgetEvent, categoryIDs: Set<String>) -> Bool {

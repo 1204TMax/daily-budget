@@ -29,6 +29,9 @@ class OverallTransactionManager: ObservableObject {
 
 struct HomeView: View {
     @EnvironmentObject private var hubClient: HubIncomeClient
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var didPrepareHome = false
+    @State private var needsForegroundRefresh = true
     @ObservedObject private var qianjiMigration = QianjiMigration.shared
     @EnvironmentObject var appLockVM: AppLockViewModel
 
@@ -155,7 +158,6 @@ struct HomeView: View {
         }
         .confettiCannon(counter: $counter, num: 50, openingAngle: Angle(degrees: 0), closingAngle: Angle(degrees: 360), radius: 200)
         .onAppear {
-            dataController.updateRecurringTransactions()
             if appLockVM.isAppLockEnabled && fromURL1 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     launchAdd.toggle()
@@ -182,20 +184,31 @@ struct HomeView: View {
                 currentTab = "Budget"
             }
         }
-        .task {
-            await qianjiMigration.bootstrapIfPresent(context: moc)
-            QianjiCategoryCatalog.shared.refreshUsageIfNeeded(context: moc)
-            DailyBudgetStore.shared.start(context: moc)
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { needsForegroundRefresh = true }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active, needsForegroundRefresh else { return }
+            // Let the automatic quick-entry presentation start before refreshing the home data.
+            do { try await Task.sleep(nanoseconds: 400_000_000) }
+            catch { return }
+
+            if didPrepareHome {
+                DailyBudgetStore.shared.refresh()
+            } else {
+                await qianjiMigration.bootstrapIfPresent(context: moc)
+                guard !Task.isCancelled else { return }
+                QianjiCategoryCatalog.shared.refreshUsageIfNeeded(context: moc)
+                dataController.updateRecurringTransactions()
+                DailyBudgetStore.shared.start(context: moc)
+                didPrepareHome = true
+            }
+
+            needsForegroundRefresh = false
             IncomeSavingsLedger.shared.refresh()
             if hubClient.isAuthenticated {
                 if !QianjiCategoryCatalog.shared.isLoaded { await hubClient.refreshCategories() }
                 await hubClient.refresh()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-            IncomeSavingsLedger.shared.refresh()
-            Task {
-                if hubClient.isAuthenticated { await hubClient.refresh() }
             }
         }
         .overlay(alignment: .top) {
