@@ -98,7 +98,9 @@ struct BudgetFundsCards: View {
             let art = JarArtworkGeometry(imageName: imageName)
             let bodyHeight = min(height * 0.64, width * 1.22)
             let artHeight = bodyHeight / (art.baseY - art.mouthY)
+            let artWidth = artHeight * (1122.0 / 1402.0)
             let artTop = height * 0.895 - art.baseY * artHeight
+            let metricCenter = height * 0.895 - bodyHeight * 0.22
 
             ZStack(alignment: .top) {
                 RoundedRectangle(cornerRadius: 21, style: .continuous)
@@ -111,24 +113,26 @@ struct BudgetFundsCards: View {
                     back: back,
                     width: width,
                     height: artHeight,
-                    metricCenterY: height * 0.78 - artTop
+                    artworkWidth: artWidth,
+                    artworkOffsetX: (0.5 - art.bodyCenterX) * artWidth,
+                    metricCenterY: metricCenter - artTop
                 )
                 .position(x: width / 2, y: artTop + artHeight / 2)
 
-                HStack(spacing: 3) {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(accent)
-                        .accessibilityHidden(true)
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(BudgetHomeStyle.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-                .padding(.trailing, onEdit == nil ? 0 : 14)
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(BudgetHomeStyle.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: width - 48, height: 40)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .leading) {
+                        Image(systemName: systemImage)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .frame(width: 18)
+                            .accessibilityHidden(true)
+                    }
                 .overlay(alignment: .trailing) {
                     if let onEdit {
                         Button(action: onEdit) {
@@ -178,6 +182,8 @@ private struct TurningJar: View {
     let back: JarMetric
     let width: CGFloat
     let height: CGFloat
+    let artworkWidth: CGFloat
+    let artworkOffsetX: CGFloat
     let metricCenterY: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -191,29 +197,29 @@ private struct TurningJar: View {
 
     var body: some View {
         Button(action: turn) {
-            ZStack {
-                Image(imageName)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: height * (1122.0 / 1402.0), height: height)
-                    .accessibilityHidden(true)
-
-                VStack(spacing: 2) {
-                    Text(metric.label)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(BudgetHomeStyle.mutedInk)
-                    Text(metric.value)
-                        .font(.system(size: 23, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.45)
-                        .foregroundStyle(BudgetHomeStyle.ink)
-                        .frame(width: width * 0.65)
+            Image(imageName)
+                .resizable()
+                .scaledToFit()
+                .frame(width: artworkWidth, height: height)
+                .offset(x: artworkOffsetX)
+                .frame(width: width, height: height)
+                .accessibilityHidden(true)
+                .overlay {
+                    VStack(spacing: 2) {
+                        Text(metric.label)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(BudgetHomeStyle.mutedInk)
+                        Text(metric.value)
+                            .font(.system(size: min(23, width * 0.20), weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.45)
+                            .foregroundStyle(BudgetHomeStyle.ink)
+                            .frame(width: width * 0.65)
+                    }
+                    .scaleEffect(x: showsBack ? -1 : 1, y: 1)
+                    .position(x: width / 2, y: metricCenterY)
                 }
-                .scaleEffect(x: showsBack ? -1 : 1, y: 1)
-                .position(x: width / 2, y: metricCenterY)
-            }
-            .frame(width: width, height: height)
             .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.25)
             .contentShape(Rectangle())
         }
@@ -242,21 +248,25 @@ private struct TurningJar: View {
 }
 
 private struct JarArtworkGeometry {
-    // Each jar has the same 1122×1402 canvas, but its painted rim and glass base sit at different Y positions.
+    // The painted glass differs slightly from each image’s 1122×1402 canvas.
     let mouthY: CGFloat
     let baseY: CGFloat
+    let bodyCenterX: CGFloat
 
     init(imageName: String) {
         switch imageName {
         case "HomeDepositJar":
             mouthY = CGFloat(144) / CGFloat(1402)
-            baseY = CGFloat(1230) / CGFloat(1402)
+            baseY = 1230 / 1402
+            bodyCenterX = 560 / 1122
         case "HomeFixedJar":
             mouthY = CGFloat(129) / CGFloat(1402)
-            baseY = CGFloat(1300) / CGFloat(1402)
+            baseY = 1300 / 1402
+            bodyCenterX = 554 / 1122
         default:
             mouthY = CGFloat(110) / CGFloat(1402)
-            baseY = CGFloat(1300) / CGFloat(1402)
+            baseY = 1300 / 1402
+            bodyCenterX = 555 / 1122
         }
     }
 }
