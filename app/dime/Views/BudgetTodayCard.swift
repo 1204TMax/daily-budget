@@ -12,7 +12,7 @@ struct BudgetTodayCard: View {
 
     private var remainingText: String {
         guard let remainingCents else { return "待更新" }
-        return BudgetHomeStyle.amount(remainingCents)
+        return BudgetHomeStyle.jarAmount(remainingCents)
     }
 
     var body: some View {
@@ -78,7 +78,7 @@ struct BudgetTodayCard: View {
                         let remainingWidth = columnSpace - spentWidth
 
                         HStack(alignment: .center, spacing: 10) {
-                            amountColumn(title: "已花", amount: BudgetHomeStyle.amount(spentCents))
+                            amountColumn(title: "已花", amount: BudgetHomeStyle.jarAmount(spentCents))
                                 .frame(width: spentWidth, alignment: .leading)
 
                             Rectangle()

@@ -31,6 +31,10 @@ enum BudgetHomeStyle {
     static let shortcutPurple = Color(red: 0.50, green: 0.30, blue: 0.87)
     static let primaryActionGreen = Color(red: 0.04, green: 0.75, blue: 0.25)
 
+    static func jarAmount(_ cents: Int64) -> String {
+        (cents / 100).formatted(.number.locale(Locale(identifier: "zh_CN")))
+    }
+
     static func amount<T: BinaryInteger>(_ cents: T, minimumFractionDigits: Int = 0) -> String {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "zh_CN")

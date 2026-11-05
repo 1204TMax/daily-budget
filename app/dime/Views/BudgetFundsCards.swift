@@ -66,9 +66,9 @@ struct BudgetFundsCards: View {
             ) {
                 pairedMetrics(
                     firstLabel: "今日",
-                    firstValue: savedTodayCents.map { BudgetHomeStyle.amount($0) } ?? "待更新",
+                    firstValue: savedTodayCents.map { BudgetHomeStyle.jarAmount($0) } ?? "待更新",
                     secondLabel: "累计",
-                    secondValue: savedCents.map { BudgetHomeStyle.amount($0) } ?? "待更新",
+                    secondValue: savedCents.map { BudgetHomeStyle.jarAmount($0) } ?? "待更新",
                     secondIdentifier: "cumulativeSavedAmount"
                 )
             }
@@ -78,17 +78,17 @@ struct BudgetFundsCards: View {
 
     private var depositTodayText: String {
         guard !hasIncomeError, let depositTodayCents else { return "待更新" }
-        return BudgetHomeStyle.amount(depositTodayCents)
+        return BudgetHomeStyle.jarAmount(depositTodayCents)
     }
 
     private var depositTotalText: String {
         guard !hasIncomeError, let depositCents else { return "待更新" }
-        return BudgetHomeStyle.amount(depositCents)
+        return BudgetHomeStyle.jarAmount(depositCents)
     }
 
     private var fixedFundedText: String {
         guard !hasIncomeError, let fixedFundedCents else { return "待更新" }
-        return BudgetHomeStyle.amount(fixedFundedCents)
+        return BudgetHomeStyle.jarAmount(fixedFundedCents)
     }
 
     private var fixedProgress: Double {
@@ -97,7 +97,7 @@ struct BudgetFundsCards: View {
     }
 
     private var fixedTargetText: String {
-        fixedTargetCents.map { BudgetHomeStyle.amount($0) } ?? "待更新"
+        fixedTargetCents.map { BudgetHomeStyle.jarAmount($0) } ?? "待更新"
     }
 
     private var fixedProgressAccessibilityLabel: String {
