@@ -189,7 +189,7 @@ struct HomeView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active, needsForegroundRefresh else { return }
-            // Let the automatic quick-entry presentation start before refreshing the home data.
+            // Keep home refresh work out of the foreground transition.
             do { try await Task.sleep(nanoseconds: 400_000_000) }
             catch { return }
 

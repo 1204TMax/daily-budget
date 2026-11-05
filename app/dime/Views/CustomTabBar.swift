@@ -15,10 +15,9 @@ struct CustomTabBar: View {
     var topEdge: CGFloat
     var bottomEdge: CGFloat
     @State var addTransaction: Bool = false
-    @State private var didOpenOnLaunch = false
-    @State private var wasInBackground = false
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var hubClient: HubIncomeClient
+    @EnvironmentObject private var tabBarManager: TabBarManager
 
     @State var checkingFace: Bool = false
 
@@ -97,21 +96,17 @@ struct CustomTabBar: View {
         .background(Color(red: 0.99, green: 0.985, blue: 1), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .onAppear {
             updateEmptyPulse()
-            guard !didOpenOnLaunch else { return }
-            didOpenOnLaunch = true
-            if !appLockVM.isAppLockEnabled || appLockVM.isAppUnLocked {
-                DispatchQueue.main.async { addTransaction = true }
-            }
+            DispatchQueue.main.async { openQuickEntryOnLaunchIfReady() }
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .background { wasInBackground = true }
-            if phase == .active, wasInBackground {
-                wasInBackground = false
-                if !appLockVM.isAppLockEnabled || appLockVM.isAppUnLocked { addTransaction = true }
+            if phase == .background {
+                tabBarManager.shouldOpenQuickEntryOnLaunch = false
+            } else if phase == .active {
+                openQuickEntryOnLaunchIfReady()
             }
         }
         .onChange(of: appLockVM.isAppUnLocked) { unlocked in
-            if unlocked { addTransaction = true }
+            if unlocked { openQuickEntryOnLaunchIfReady() }
         }
         .fullScreenCover(isPresented: $addTransaction, onDismiss: {
             if confetti, let countAtPresentation, let count = transactionCount(), countAtPresentation != count {
@@ -129,7 +124,10 @@ struct CustomTabBar: View {
             addTransaction = true
         }
         .onChange(of: addTransaction) { isPresented in
-            if isPresented { countAtPresentation = confetti ? transactionCount() : nil }
+            if isPresented {
+                tabBarManager.shouldOpenQuickEntryOnLaunch = false
+                countAtPresentation = confetti ? transactionCount() : nil
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSManagedObjectContext.didSaveObjectsNotification, object: context)) { _ in
             updateEmptyPulse()
@@ -144,6 +142,14 @@ struct CustomTabBar: View {
 
             addTransaction = true
         }
+    }
+
+    private func openQuickEntryOnLaunchIfReady() {
+        guard tabBarManager.shouldOpenQuickEntryOnLaunch,
+              scenePhase == .active,
+              !appLockVM.isAppLockEnabled || appLockVM.isAppUnLocked else { return }
+        tabBarManager.shouldOpenQuickEntryOnLaunch = false
+        addTransaction = true
     }
 
     private func transactionCount() -> Int? {
