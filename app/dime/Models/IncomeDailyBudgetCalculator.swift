@@ -69,10 +69,10 @@ public struct IncomeDailyBudgetResult: Equatable {
     /// Inputs are validated to cover at least one day, so `today` is present.
     public var today: IncomeDailyBudgetDayResult { days[days.count - 1] }
 
-    /// Only the living allowance left after each completed day contributes to this total.
-    public var savedLivingThroughYesterdayCents: Int64? {
+    /// Replays the living savings balance through today using the current spending.
+    public var savedLivingThroughTodayCents: Int64? {
         var saved: Int64 = 0
-        for day in days.dropLast() {
+        for day in days {
             guard let unspent = day.todayUnspentLivingCents,
                   let overspend = day.todayOverspendCents else { return nil }
             let (next, overflow) = max(0, saved - overspend).addingReportingOverflow(unspent)

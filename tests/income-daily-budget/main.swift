@@ -228,15 +228,21 @@ private func testVisibleLivingSavingsAndConfirmedFixedFunding() throws {
     let november5 = input("2026-11-05", income: .complete(coWorkCents: 125_000, duoCents: 25_000), expenses: 4_200)
     let firstDay = try calculate([november5], openingBuffer: 1_000, openingFixed: 40_333)
     try check(firstDay.today.todayUnspentLivingCents == 45_633, "today's savings are the remainder after one expense deduction")
-    try check(firstDay.savedLivingThroughYesterdayCents == 0, "the old balance and today's active reserve are excluded")
+    try check(firstDay.savedLivingThroughTodayCents == 45_633, "the cumulative display includes today's remainder without old balance or active reserve")
     try check(firstDay.today.fixedReserveCents == 10_167, "the prior opening funding does not change the daily deduction")
     try check(firstDay.today.fixedReserveCents! + 40_333 == 50_500, "the confirmed fixed funding is counted once")
 
+    let afterMidnight = try calculate([november5, input("2026-11-06")], openingFixed: 40_333)
+    try check(afterMidnight.savedLivingThroughTodayCents == 45_633, "midnight carries yesterday's remainder exactly once")
+
+    let pendingToday = try calculate([november5, input("2026-11-06", income: .pending)], openingFixed: 40_333)
+    try check(pendingToday.savedLivingThroughTodayCents == nil, "an incomplete day cannot supply an exact cumulative total")
+
     let november6 = input("2026-11-06", income: .complete(coWorkCents: 100_000, duoCents: 0), expenses: 100_000)
     let nextDay = try calculate([november5, november6], openingFixed: 40_333)
-    try check(nextDay.savedLivingThroughYesterdayCents == 45_633, "yesterday's remainder is included at midnight")
+    try check(nextDay.savedLivingThroughTodayCents == 0, "today's overspending reduces the live savings to zero")
     let dayAfterOverdraft = try calculate([november5, november6, input("2026-11-07")], openingFixed: 40_333)
-    try check(dayAfterOverdraft.savedLivingThroughYesterdayCents == 0, "settled overspending consumes saved living money to zero")
+    try check(dayAfterOverdraft.savedLivingThroughTodayCents == 0, "the overdraft is carried across midnight without another deduction")
 }
 
 private func testOverdraftFloorAndUncoveredAmount() throws {

@@ -160,7 +160,7 @@ final class DailyBudgetStore: ObservableObject {
             result = legacyAtSwitch
             incomeResult = calculated
             totalDepositCents = Self.totalDeposits(opening: openingDeposit, days: calculated.days)
-            totalSavedCents = calculated.savedLivingThroughYesterdayCents
+            totalSavedCents = calculated.savedLivingThroughTodayCents
             fixedTargetCents = IncomeSavingsLedger.shared.fixedFundingTargetCents
             fixedFundedCents = Self.currentMonthFixedFunding(
                 result: calculated,

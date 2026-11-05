@@ -12,7 +12,7 @@ struct BudgetIncomeRow: View {
                     .foregroundStyle(BudgetHomeStyle.depositAccent)
                     .frame(width: 30, height: 30)
 
-                Text("昨日收入")
+                Text("收入")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(BudgetHomeStyle.ink)
                     .lineLimit(1)
