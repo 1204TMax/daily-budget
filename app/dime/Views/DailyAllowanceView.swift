@@ -43,7 +43,7 @@ struct DailyAllowanceView: View {
                 )
                 BudgetFundsCards(
                     savedCents: budgetStore.totalSavedCents,
-                    savedTodayCents: budgetStore.todayReserveCents,
+                    savedTodayCents: budgetStore.todaySavedCents,
                     depositCents: budgetStore.totalDepositCents,
                     depositTodayCents: budgetStore.todayDepositCents,
                     fixedFundedCents: budgetStore.fixedFundedCents,
@@ -75,7 +75,7 @@ struct DailyAllowanceView: View {
         .alert("今日额度怎么算", isPresented: $showCalculation) {
             Button("明白了", role: .cancel) {}
         } message: {
-            Text("昨晚更新的收益扣除同收益日 AI 成本后，50%存款，10%预留为省下来的，再预留下月固定开销，余下是今天的生活费。收入不够当天固定预留时，全部用于生活。今天没花完的生活费，零点后计入累计。")
+            Text("昨晚更新的收益扣除同收益日 AI 成本后，50%存款，10%预留备用，再预留下月固定开销，余下是今天的生活费。收入不够当天固定预留时，全部用于生活。今天没花完的生活费，零点后计入累计。")
         }
         .onAppear { budgetStore.start(context: context) }
         .task(id: incomeDataDay) {

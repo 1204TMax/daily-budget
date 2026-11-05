@@ -37,54 +37,68 @@ struct InsightsView: View {
 
     var body: some View {
         if transactions.isEmpty {
-            VStack(spacing: 5) {
-                Image("chart")
-                    .resizable()
-                    .frame(width: 75, height: 75)
-                    .padding(.bottom, 20)
+            VStack(spacing: 12) {
+                Image(systemName: "chart.bar.xaxis")
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(BudgetHomeStyle.depositAccent)
+                    .frame(width: 68, height: 68)
+                    .background(BudgetHomeStyle.depositTop, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
 
                 Text("Analyse Your Expenditure")
-                    .font(.system(.title2, design: .rounded).weight(.medium))
-//                    .font(.system(size: 23.5, weight: .medium, design: .rounded))
-                    .foregroundColor(Color.PrimaryText.opacity(0.8))
+                    .font(.system(.title2, design: .rounded).weight(.semibold))
+                    .foregroundStyle(Color.PrimaryText)
                     .multilineTextAlignment(.center)
 
                 Text("As transactions start piling up")
-                    .font(.system(.body, design: .rounded).weight(.medium))
-//                    .font(.system(size: 18, weight: .medium, design: .rounded))
-                    .foregroundColor(Color.SubtitleText.opacity(0.7))
+                    .font(.system(.subheadline, design: .rounded).weight(.medium))
+                    .foregroundStyle(Color.SubtitleText)
                     .multilineTextAlignment(.center)
             }
-            .padding(.horizontal, 30)
-            .frame(height: 250, alignment: .top)
+            .padding(.horizontal, 32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea(.all)
             .background(Color.PrimaryBackground)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
         } else {
-            VStack(spacing: 5) {
+            VStack(spacing: 0) {
                 HStack {
                     Text("Insights")
-                        .font(.system(.title, design: .rounded).weight(.semibold))
+                        .font(.system(size: 27, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.PrimaryText)
                         .accessibility(addTraits: .isHeader)
                     Spacer()
 
                     Button {
                         showTimeMenu = true
                     } label: {
-                        HStack(spacing: 4.5) {
-                            Text(chartTypeString)
-                                .font(.system(.body, design: .rounded).weight(.medium))
+                        HStack(spacing: 8) {
+                            Image(systemName: "calendar")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(BudgetHomeStyle.depositAccent)
+
+                            Text(LocalizedStringKey(chartTypeString))
+                                .font(.system(.subheadline, design: .rounded).weight(.semibold))
 
                             Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(.caption, design: .rounded).weight(.medium))
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(BudgetHomeStyle.mutedInk.opacity(0.68))
                         }
-                        .padding(3)
-                        .padding(.horizontal, 6)
-                        .foregroundColor(Color.PrimaryText.opacity(0.9))
-                        .background(Color.Outline, in: RoundedRectangle(cornerRadius: 6))
+                        .foregroundStyle(BudgetHomeStyle.ink)
+                        .padding(.horizontal, 13)
+                        .frame(height: 42)
+                        .background(
+                            LinearGradient(
+                                colors: [BudgetHomeStyle.livingTop, BudgetHomeStyle.livingBottom],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: Capsule()
+                        )
+                        .overlay(Capsule().stroke(.white.opacity(0.9), lineWidth: 1.4))
+                        .shadow(color: BudgetHomeStyle.softShadow.opacity(0.7), radius: 6, x: 0, y: 3)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Time Period")
                     .popover(present: $showTimeMenu, attributes: {
                         $0.position = .absolute(
                             originAnchor: .bottomRight,
@@ -98,9 +112,9 @@ struct InsightsView: View {
                         ChartTimePickerView(showMenu: $showTimeMenu)
                     }
                 }
-                .padding(.horizontal, 30)
-                .padding(.top, 20)
-                .padding(.bottom, 20)
+                .padding(.horizontal, 22)
+                .padding(.top, 14)
+                .padding(.bottom, 14)
 
                 if chartType == 1 {
                     WeekGraphView()
@@ -212,9 +226,17 @@ struct HorizontalPieChartView: View {
         if !categories.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 if !categoryFilterMode {
-                    Text("Categories")
-                        .font(.system(.callout, design: .rounded).weight(.semibold))
-                        .foregroundColor(Color.SubtitleText)
+                    HStack(spacing: 8) {
+                        Text("Categories")
+                            .font(.system(.callout, design: .rounded).weight(.semibold))
+                            .foregroundStyle(BudgetHomeStyle.ink)
+
+                        Spacer()
+
+                        Text("Tap a category to filter")
+                            .font(.system(.caption, design: .rounded).weight(.medium))
+                            .foregroundStyle(BudgetHomeStyle.mutedInk.opacity(0.68))
+                    }
 
                     GeometryReader { proxy in
                         HStack(spacing: proxy.size.width * 0.015) {
@@ -288,6 +310,7 @@ struct HorizontalPieChartView: View {
                                                 .padding(5)
                                                 .background(Color.SecondaryBackground, in: Circle())
                                         }
+                                        .accessibilityLabel("Cancel")
 
                                     } else {
 
@@ -575,23 +598,13 @@ struct SingleGraphView: View {
     @Binding var selectedDate: Date?
 
     @AppStorage("incomeTracking", store: UserDefaults.standard) var incomeTracking: Bool = true
-    let language = Locale.current.languageCode
-
     var selectedDateString: String {
         if let unwrappedDate = selectedDate {
             let dateFormatter = DateFormatter()
+            dateFormatter.locale = Locale.current
+            dateFormatter.setLocalizedDateFormatFromTemplate(type == 3 ? "yMMMM" : "yMMMd")
 
-            if type == 3 {
-                dateFormatter.dateFormat = "MMM yyyy"
-            } else {
-                dateFormatter.dateFormat = "d MMM yyyy"
-            }
-
-            if language == "ru" {
-                return dateFormatter.string(from: unwrappedDate)
-            } else {
-                return dateFormatter.string(from: unwrappedDate)
-            }
+            return dateFormatter.string(from: unwrappedDate)
         } else {
             return ""
         }
@@ -607,46 +620,29 @@ struct SingleGraphView: View {
 
     var dateString: String {
         let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale.current
 
         if type == 1 {
             let calendar = Calendar.current
-            dateFormatter.dateFormat = "d MMM"
+            dateFormatter.setLocalizedDateFormatFromTemplate("MMMd")
             let endComponents = DateComponents(day: 7, second: -1)
             let endWeekDate = calendar.date(byAdding: endComponents, to: date) ?? Date.now
 
-            let startMonth = calendar.component(.month, from: date)
-            let endMonth = calendar.component(.month, from: endWeekDate)
-
-            if startMonth == endMonth {
-                let anotherDateFormatter = DateFormatter()
-                anotherDateFormatter.dateFormat = "d"
-
-                return anotherDateFormatter.string(from: date) + " - " + dateFormatter.string(from: endWeekDate)
-            } else {
-                return dateFormatter.string(from: date) + " - " + dateFormatter.string(from: endWeekDate)
-            }
+            return dateFormatter.string(from: date) + " – " + dateFormatter.string(from: endWeekDate)
         } else if type == 2 {
             if firstDayOfMonth == 1 {
-                dateFormatter.dateFormat = "MMM yyyy"
+                dateFormatter.setLocalizedDateFormatFromTemplate("yMMMM")
             } else {
-                dateFormatter.dateFormat = "d MMM"
+                dateFormatter.setLocalizedDateFormatFromTemplate("yMMMd")
                 let endComponents = DateComponents(month: 1, second: -1)
                 let endMonthDate = Calendar.current.date(byAdding: endComponents, to: date) ?? Date.now
-                if language == "ru" {
-                    return dateFormatter.string(from: date) + " - " + dateFormatter.string(from: endMonthDate)
-                } else {
-                    return dateFormatter.string(from: date)  + " - " + dateFormatter.string(from: endMonthDate)
-                }
+                return dateFormatter.string(from: date) + " – " + dateFormatter.string(from: endMonthDate)
             }
         } else if type == 3 {
-            dateFormatter.dateFormat = "yyyy"
+            dateFormatter.setLocalizedDateFormatFromTemplate("y")
         }
 
-        if language == "ru" {
-            return dateFormatter.string(from: date)
-        } else {
-            return dateFormatter.string(from: date)
-        }
+        return dateFormatter.string(from: date)
     }
 
     var selectedCategoryName: String
@@ -780,7 +776,7 @@ struct SingleGraphView: View {
                     }
                 } else if incomeFiltering {
                     VStack(alignment: .trailing, spacing: 1.3) {
-                        Text(type == 3 ? (income ? "Income/Mth" : "Spent/Mth") : (income ? "Income/Day" : "Spent/Day"))
+                        Text(LocalizedStringKey(type == 3 ? (income ? "INCOME/MTH" : "SPENT/MTH") : (income ? "INCOME/DAY" : "SPENT/DAY")))
                             .lineLimit(1)
                             .font(.system(.callout, design: .rounded).weight(.semibold))
                             .foregroundColor(Color.SubtitleText)
@@ -789,7 +785,7 @@ struct SingleGraphView: View {
                     }
                 } else {
                     VStack(alignment: .trailing, spacing: 1.3) {
-                        Text(type == 3 ? "AVG/MTH" : "AVG/DAY")
+                        Text(LocalizedStringKey(type == 3 ? "AVG/MTH" : "AVG/DAY"))
                             .lineLimit(1)
                             .font(.system(.callout, design: .rounded).weight(.semibold))
                             .foregroundColor(Color.SubtitleText)
@@ -843,6 +839,17 @@ struct SingleGraphView: View {
                 }
             }
         }
+        .padding(15)
+        .background(
+            LinearGradient(
+                colors: [BudgetHomeStyle.livingTop, Color.white],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(.white.opacity(0.92), lineWidth: 1.4))
+        .shadow(color: BudgetHomeStyle.softShadow, radius: 10, x: 0, y: 5)
     }
 
     func stringGenerator(amount: Double) -> String {
@@ -1278,7 +1285,7 @@ struct SingleWeekBarGraphView: View {
                                     .opacity(selectedDate == nil ? 1 : (selectedDate == day ? 1 : 0.4))
                             }
 
-                            Text(getWeekday(day: day).prefix(1))
+                            Text(getWeekday(day: day))
                                 .font(.system(size: 12, weight: .bold, design: .rounded))
                                 .foregroundColor(Color.SubtitleText)
                         }
@@ -1316,8 +1323,8 @@ struct SingleWeekBarGraphView: View {
 
     func getWeekday(day: Date) -> String {
         let dateFormatter = DateFormatter()
-
-        dateFormatter.dateFormat = "EEE"
+        dateFormatter.locale = Locale.current
+        dateFormatter.setLocalizedDateFormatFromTemplate("EEEEE")
 
         return dateFormatter.string(from: day)
     }
@@ -2142,7 +2149,7 @@ struct ChartTimePickerView: View {
                 .background {
                     if time == timeframe {
                         RoundedRectangle(cornerRadius: 6)
-                            .fill(darkMode ? Color("AlwaysDarkSecondaryBackground") : Color("AlwaysLightSecondaryBackground"))
+                            .fill(darkMode ? Color("AlwaysDarkSecondaryBackground") : BudgetHomeStyle.depositTop)
                             .matchedGeometryEffect(id: "TAB", in: animation)
                     }
                 }

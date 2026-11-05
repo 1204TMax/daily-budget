@@ -31,8 +31,9 @@ private func runIncomeBudgetLedgerAccessors() throws {
     defaults.set("2026-11-04", forKey: IncomeSavingsLedger.startDayKey)
     defaults.set("2026-11-03", forKey: IncomeSavingsLedger.sourceStartDayKey)
 
+    let fileURL = root.appendingPathComponent("IncomeSavingsLedger.json")
     let ledger = IncomeSavingsLedger(
-        fileURL: root.appendingPathComponent("IncomeSavingsLedger.json"),
+        fileURL: fileURL,
         userDefaults: defaults,
         now: beijingDay("2026-11-05")
     )
@@ -69,6 +70,14 @@ private func runIncomeBudgetLedgerAccessors() throws {
     precondition(ledger.record(report: income(.cowork, "2026-11-29", "10.00"), now: beijingDay("2026-12-01")))
     precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-29") == 700_000,
         "source plus two days crosses into and freezes the next budget month's target")
+
+    var stored = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as! [String: Any]
+    stored["fixedOpeningFundingCentsByMonth"] = ["2026-11": 40_333]
+    try JSONSerialization.data(withJSONObject: stored).write(to: fileURL)
+    let reopened = IncomeSavingsLedger(fileURL: fileURL, userDefaults: defaults, now: beijingDay("2026-12-01"))
+    precondition(reopened.fixedFundedCents(beforeSourceDay: "2026-11-03", budgetMonth: "2026-11") == 40_333)
+    precondition(reopened.fixedFundedCents(beforeSourceDay: "2026-11-03", budgetMonth: "2026-12") == 0)
+    precondition(reopened.sourceDayData(for: "2026-11-03") == source)
 }
 
 try await MainActor.run {

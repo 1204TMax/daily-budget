@@ -43,7 +43,7 @@ final class DailyBudgetStore: ObservableObject {
     var todayStartingCents: Int64? { incomeResult?.today.livingBudgetCents }
     var todayRemainingCents: Int64? { incomeResult?.today.todayRemainingCents }
     var todayDepositCents: Int64? { incomeResult?.today.depositCents }
-    var todayReserveCents: Int64? { incomeResult?.today.activeReserveCents }
+    var todaySavedCents: Int64? { incomeResult?.today.todayUnspentLivingCents }
 
     private init() {}
 
@@ -165,7 +165,7 @@ final class DailyBudgetStore: ObservableObject {
             result = legacyAtSwitch
             incomeResult = calculated
             totalDepositCents = Self.totalDeposits(opening: openingDeposit, days: calculated.days)
-            totalSavedCents = calculated.today.bufferIncludingTodayCents
+            totalSavedCents = calculated.savedLivingThroughYesterdayCents
             fixedTargetCents = IncomeSavingsLedger.shared.fixedFundingTargetCents
             fixedFundedCents = Self.currentMonthFixedFunding(
                 result: calculated,

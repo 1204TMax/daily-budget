@@ -38,6 +38,7 @@ final class IncomeSavingsLedger: ObservableObject {
         var backfillCursorDay: String?
         var fixedTargetHistory: [String: Int64]? = nil
         var fixedDayTargets: [String: Int64]? = nil
+        var fixedOpeningFundingCentsByMonth: [String: Int64]? = nil
     }
 
     private static let defaultFixedFundingTargetCents: = 0
@@ -269,14 +270,15 @@ final class IncomeSavingsLedger: ObservableObject {
         catch { return nil }
     }
 
-    /// Recreates the legacy fixed-funding progress for the source month before the switch.
+    /// Reads confirmed opening funds and legacy contributions before the switch.
     /// It deliberately applies the original gross-income rule only to earlier source days.
     func fixedFundedCents(beforeSourceDay day: String, budgetMonth month: String) -> Int64? {
         guard Self.isValidDay(day), Self.isValidMonth(month), let cache, storageError == nil else { return nil }
+        let confirmedOpening = cache.fixedOpeningFundingCentsByMonth?[month] ?? 0
         guard let start = defaults.string(forKey: Self.startDayKey), Self.isValidDay(start) else {
-            return cache.entries.contains(where: { $0.dataDate < day }) ? nil : 0
+            return cache.entries.contains(where: { $0.dataDate < day }) ? nil : confirmedOpening
         }
-        guard start < day else { return 0 }
+        guard start < day else { return confirmedOpening }
         let entries = cache.entries.filter {
             $0.dataDate >= start && $0.dataDate < day && $0.dataDate.hasPrefix(month)
         }
@@ -286,7 +288,7 @@ final class IncomeSavingsLedger: ObservableObject {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
             let daysInMonth = Int64(calendar.range(of: .day, in: .month, for: monthDate)!.count)
-            var funded: Int64 = 0
+            var funded = confirmedOpening
             for sourceDay in dailyIncome.keys.sorted() {
                 let income = max(0, dailyIncome[sourceDay]!)
                 let afterSavings = income - income / 2
@@ -389,7 +391,9 @@ final class IncomeSavingsLedger: ObservableObject {
     private static func isValidCache(_ cache: Cache) -> Bool {
         let targetHistory = cache.fixedTargetHistory ?? [:]
         let dayTargets = cache.fixedDayTargets ?? [:]
-        guard targetHistory.allSatisfy({ isValidMonth($0.key) && $0.value > 0 }),
+        let openingFunding = cache.fixedOpeningFundingCentsByMonth ?? [:]
+        guard openingFunding.allSatisfy({ isValidMonth($0.key) && $0.value >= 0 }),
+              targetHistory.allSatisfy({ isValidMonth($0.key) && $0.value > 0 }),
               dayTargets.allSatisfy({ isValidDay($0.key) && $0.value > 0 }) else { return false }
         guard cache.version == 1,
               cache.entries.allSatisfy({

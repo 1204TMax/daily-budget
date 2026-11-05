@@ -73,6 +73,19 @@ public struct IncomeDailyBudgetResult: Equatable {
 
     /// Inputs are validated to cover at least one day, so `today` is present.
     public var today: IncomeDailyBudgetDayResult { days[days.count - 1] }
+
+    /// Only the living allowance left after each completed day contributes to this total.
+    public var savedLivingThroughYesterdayCents: Int64? {
+        var saved: Int64 = 0
+        for day in days.dropLast() {
+            guard let unspent = day.todayUnspentLivingCents,
+                  let overspend = day.todayOverspendCents else { return nil }
+            let (next, overflow) = max(0, saved - overspend).addingReportingOverflow(unspent)
+            guard !overflow else { return nil }
+            saved = next
+        }
+        return saved
+    }
 }
 
 public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {

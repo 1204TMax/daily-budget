@@ -104,12 +104,13 @@ do {
     try testLowIncomeAndZeroIncome()
     try testFixedDailyRemainderAndMonthlyCap()
     try testLiveBufferAndDayCloseSettlement()
+    try testVisibleLivingSavingsAndConfirmedFixedFunding()
     try testOverdraftFloorAndUncoveredAmount()
     try testPendingIncomeAndMonthlyFixedUncertainty()
     try testBackfillAndRepeatedReplay()
     try testMonthBoundaryAndSourceDayMapping()
     try testInvalidOrMissingInput()
-    print("PASS: 9 income daily budget scenarios")
+    print("PASS: 10 income daily budget scenarios")
 } catch {
     fatalError("Income daily budget test failed: \(error)")
 }
@@ -223,6 +224,21 @@ private func testLiveBufferAndDayCloseSettlement() throws {
     try check(result.bufferThroughYesterdayCents == 1_000, "opening buffer is separate from today's allocation")
     try check(result.bufferIncludingTodayCents == 2_000, "live buffer includes active reserve but not unspent living money")
     try check(result.bufferAtDayCloseCents == 3_000, "day close adds today's unused living amount once")
+}
+
+private func testVisibleLivingSavingsAndConfirmedFixedFunding() throws {
+    let november5 = input("2026-11-05", income: .complete(coWorkCents: 125_000, duoCents: 25_000), expenses: 4_200)
+    let firstDay = try calculate([november5], openingBuffer: 1_000, openingFixed: 40_333)
+    try check(firstDay.today.todayUnspentLivingCents == 45_633, "today's savings are the remainder after one expense deduction")
+    try check(firstDay.savedLivingThroughYesterdayCents == 0, "the old balance and today's active reserve are excluded")
+    try check(firstDay.today.fixedReserveCents == 10_167, "the prior opening funding does not change the daily deduction")
+    try check(firstDay.today.fixedReserveCents! + 40_333 == 50_500, "the confirmed fixed funding is counted once")
+
+    let november6 = input("2026-11-06", income: .complete(coWorkCents: 100_000, duoCents: 0), expenses: 100_000)
+    let nextDay = try calculate([november5, november6], openingFixed: 40_333)
+    try check(nextDay.savedLivingThroughYesterdayCents == 45_633, "yesterday's remainder is included at midnight")
+    let dayAfterOverdraft = try calculate([november5, november6, input("2026-11-07")], openingFixed: 40_333)
+    try check(dayAfterOverdraft.savedLivingThroughYesterdayCents == 0, "settled overspending consumes saved living money to zero")
 }
 
 private func testOverdraftFloorAndUncoveredAmount() throws {

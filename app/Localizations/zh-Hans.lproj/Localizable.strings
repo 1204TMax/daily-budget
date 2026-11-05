@@ -122,9 +122,10 @@
 
 
 // insights
-"Insights" = "统计";
-"Analyse Your Expenditure" = "分析你的支出";
-"As transactions start piling up" = "随着交易记录逐渐增多";
+"Insights" = "收支分析";
+"Analyse Your Expenditure" = "记下第一笔后，就能查看收支变化";
+"As transactions start piling up" = "记录多了，这里会自动呈现收支趋势";
+"Tap a category to filter" = "点选分类查看明细";
 "Expenses" = "支出";
 "SPENT/DAY" = "日支出";
 "INCOME/DAY" = "日收入";
@@ -291,7 +292,7 @@
 "net" = "净额";
 "earned" = "收入";
 "spent" = "支出";
-"Time Period" = "时间范围";
+"Time Period" = "统计周期";
 "NO TRANSACTIONS\n%@" = "暂无交易\n%@";
 "THIS WEEK" = "本周";
 "THIS MONTH" = "本月";

@@ -18,43 +18,23 @@ struct BudgetFundsCards: View {
                 imageName: "HomeDepositJar",
                 accent: BudgetHomeStyle.depositAccent,
                 top: BudgetHomeStyle.depositTop,
-                bottom: BudgetHomeStyle.depositBottom
-            ) {
-                pairedMetrics(
-                    firstLabel: "今日",
-                    firstValue: depositTodayText,
-                    secondLabel: "累计",
-                    secondValue: depositTotalText,
-                    secondIdentifier: "incomeSavingsAmount"
-                )
-            }
+                bottom: BudgetHomeStyle.depositBottom,
+                front: JarMetric(label: "今日", value: depositTodayText),
+                back: JarMetric(label: "累计", value: depositTotalText)
+            )
 
             fundCard(
                 title: "固定开销",
-                systemImage: nil,
+                systemImage: "calendar",
                 imageName: "HomeFixedJar",
                 accent: BudgetHomeStyle.fixedAccent,
                 top: BudgetHomeStyle.fixedTop,
                 bottom: BudgetHomeStyle.fixedBottom,
-                showsEditButton: true,
+                front: JarMetric(label: "已备", value: fixedFundedText),
+                back: JarMetric(label: "目标", value: fixedTargetText),
+                progress: fixedProgress,
                 onEdit: onEditFixed
-            ) {
-                pairedMetrics(
-                    firstLabel: "已备",
-                    firstValue: fixedFundedText,
-                    secondLabel: "目标",
-                    secondValue: fixedTargetText
-                )
-                .accessibilityIdentifier("fixedBudgetFundingAmounts")
-                .accessibilityLabel("已预留\(fixedFundedText)，目标\(fixedTargetText)")
-                .overlay(alignment: .bottom) {
-                    ProgressView(value: fixedProgress)
-                        .tint(BudgetHomeStyle.fixedAccent)
-                        .frame(height: 4)
-                        .offset(y: 8)
-                        .accessibilityLabel(fixedProgressAccessibilityLabel)
-                }
-            }
+            )
 
             fundCard(
                 title: "今日省下",
@@ -62,16 +42,10 @@ struct BudgetFundsCards: View {
                 imageName: "HomeSavedJar",
                 accent: BudgetHomeStyle.dailySavedAccent,
                 top: BudgetHomeStyle.dailySavedTop,
-                bottom: BudgetHomeStyle.dailySavedBottom
-            ) {
-                pairedMetrics(
-                    firstLabel: "今日",
-                    firstValue: savedTodayCents.map { BudgetHomeStyle.jarAmount($0) } ?? "待更新",
-                    secondLabel: "累计",
-                    secondValue: savedCents.map { BudgetHomeStyle.jarAmount($0) } ?? "待更新",
-                    secondIdentifier: "cumulativeSavedAmount"
-                )
-            }
+                bottom: BudgetHomeStyle.dailySavedBottom,
+                front: JarMetric(label: "今日", value: savedTodayCents.map(BudgetHomeStyle.jarAmount) ?? "待更新"),
+                back: JarMetric(label: "累计", value: savedCents.map(BudgetHomeStyle.jarAmount) ?? "待更新")
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -106,139 +80,183 @@ struct BudgetFundsCards: View {
             : "固定支出筹款进度"
     }
 
-    private func fundCard<Content: View>(
+    private func fundCard(
         title: String,
-        systemImage: String?,
+        systemImage: String,
         imageName: String,
         accent: Color,
         top: Color,
         bottom: Color,
-        showsEditButton: Bool = false,
-        onEdit: @escaping () -> Void = {},
-        @ViewBuilder content: @escaping () -> Content
+        front: JarMetric,
+        back: JarMetric,
+        progress: Double? = nil,
+        onEdit: (() -> Void)? = nil
     ) -> some View {
         GeometryReader { geometry in
-            let isDepositJar = imageName == "HomeDepositJar"
-            let jarWidth = geometry.size.width * (isDepositJar ? 1.50 : 1.10)
-            let jarHeight = geometry.size.height * (isDepositJar ? 0.87 : 0.83)
-            let metricsWidthScale: CGFloat = imageName == "HomeFixedJar" ? 0.74 : 0.72
-            let metricsWidth = geometry.size.width * metricsWidthScale
-            let metricsBottomPadding = geometry.size.height * 0.10
+            let width = geometry.size.width
+            let height = geometry.size.height
+            let art = JarArtworkGeometry(imageName: imageName)
+            let bodyHeight = min(height * 0.64, width * 1.22)
+            let artHeight = bodyHeight / (art.baseY - art.mouthY)
+            let artTop = height * 0.895 - art.baseY * artHeight
 
             ZStack(alignment: .top) {
                 RoundedRectangle(cornerRadius: 21, style: .continuous)
                     .fill(LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing))
 
-                Image(imageName)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(
-                        width: jarWidth,
-                        height: jarHeight,
-                        alignment: .bottom
-                    )
-                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .bottom)
-                    .accessibilityHidden(true)
+                TurningJar(
+                    title: title,
+                    imageName: imageName,
+                    front: front,
+                    back: back,
+                    width: width,
+                    height: artHeight,
+                    metricCenterY: height * 0.78 - artTop
+                )
+                .position(x: width / 2, y: artTop + artHeight / 2)
 
-                VStack(spacing: 0) {
-                    HStack(spacing: 3) {
-                        if let systemImage {
-                            Image(systemName: systemImage)
-                                .font(.system(size: 15, weight: .semibold))
+                HStack(spacing: 3) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(BudgetHomeStyle.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                .padding(.trailing, onEdit == nil ? 0 : 14)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .overlay(alignment: .trailing) {
+                    if let onEdit {
+                        Button(action: onEdit) {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(accent)
+                                .frame(width: 44, height: 44, alignment: .trailing)
+                                .contentShape(Rectangle())
                         }
-
-                        Text(title)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(BudgetHomeStyle.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-
-                        Spacer(minLength: 0)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("编辑固定支出金额")
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, showsEditButton ? 24 : 0)
-                    .frame(height: 40)
-                    .overlay(alignment: .trailing) {
-                        if showsEditButton {
-                            Button(action: onEdit) {
-                                Image(systemName: "pencil")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(accent)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("编辑固定支出金额")
-                        }
-                    }
-
-                    Spacer(minLength: 0)
-
-                    VStack(spacing: 3) {
-                        content()
-                            .frame(width: metricsWidth)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .padding(.horizontal, 6)
                 .padding(.top, 6)
-                .padding(.bottom, metricsBottomPadding)
+
+                if let progress {
+                    ProgressView(value: progress)
+                        .tint(accent)
+                        .frame(width: width * 0.72, height: 4)
+                        .position(x: width / 2, y: height * 0.94)
+                        .accessibilityLabel(fixedProgressAccessibilityLabel)
+                }
 
                 RoundedRectangle(cornerRadius: 21, style: .continuous)
                     .strokeBorder(.white.opacity(0.92), lineWidth: 1.4)
+                    .allowsHitTesting(false)
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
+            .frame(width: width, height: height)
             .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
             .shadow(color: BudgetHomeStyle.softShadow.opacity(0.72), radius: 8, x: 0, y: 4)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 220)
     }
+}
 
-    private func pairedMetrics(
-        firstLabel: String,
-        firstValue: String,
-        firstIdentifier: String? = nil,
-        secondLabel: String,
-        secondValue: String,
-        secondIdentifier: String? = nil
-    ) -> some View {
-        GeometryReader { geometry in
-            let columnWidth = (geometry.size.width - 5) / 2
-            HStack(alignment: .top, spacing: 2) {
-                metricColumn(firstLabel, value: firstValue, identifier: firstIdentifier, width: columnWidth)
-                Rectangle()
-                    .fill(BudgetHomeStyle.divider.opacity(0.58))
-                    .frame(width: 1, height: 23)
-                    .padding(.top, 19)
-                metricColumn(secondLabel, value: secondValue, identifier: secondIdentifier, width: columnWidth)
+private struct JarMetric {
+    let label: String
+    let value: String
+}
+
+private struct TurningJar: View {
+    let title: String
+    let imageName: String
+    let front: JarMetric
+    let back: JarMetric
+    let width: CGFloat
+    let height: CGFloat
+    let metricCenterY: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var angle: Double = 0
+    @State private var isTurning = false
+
+    private static let frameAngles: [Double] = [0, 35, 70, 110, 145, 180]
+
+    private var showsBack: Bool { angle > 90 }
+    private var metric: JarMetric { showsBack ? back : front }
+
+    var body: some View {
+        Button(action: turn) {
+            ZStack {
+                Image(imageName)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: height * (1122.0 / 1402.0), height: height)
+                    .accessibilityHidden(true)
+
+                VStack(spacing: 2) {
+                    Text(metric.label)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(BudgetHomeStyle.mutedInk)
+                    Text(metric.value)
+                        .font(.system(size: 23, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.45)
+                        .foregroundStyle(BudgetHomeStyle.ink)
+                        .frame(width: width * 0.65)
+                }
+                .scaleEffect(x: showsBack ? -1 : 1, y: 1)
+                .position(x: width / 2, y: metricCenterY)
             }
-            .frame(width: geometry.size.width)
+            .frame(width: width, height: height)
+            .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.25)
+            .contentShape(Rectangle())
         }
-        .frame(height: 46)
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title)，\(metric.label) \(metric.value)")
+        .accessibilityHint("切换到\(showsBack ? front.label : back.label)金额")
     }
 
-    private func metricColumn(_ label: String, value: String, identifier: String?, width: CGFloat) -> some View {
-        VStack(spacing: 3) {
-            Text(label)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(BudgetHomeStyle.mutedInk)
-                .frame(width: width, height: 16)
-            let number = Text(value)
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(BudgetHomeStyle.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .allowsTightening(true)
-                .frame(width: width, height: 23)
-            if let identifier {
-                number.accessibilityIdentifier(identifier)
-            } else {
-                number
+    private func turn() {
+        guard !isTurning else { return }
+        let startsOnBack = showsBack
+        if reduceMotion {
+            angle = startsOnBack ? 0 : 180
+            return
+        }
+
+        isTurning = true
+        Task { @MainActor in
+            defer { isTurning = false }
+            for frame in Self.frameAngles.dropFirst() {
+                try? await Task.sleep(nanoseconds: 42_000_000)
+                angle = startsOnBack ? 180 - frame : frame
             }
         }
-        .frame(width: width)
+    }
+}
+
+private struct JarArtworkGeometry {
+    // Each jar has the same 1122×1402 canvas, but its painted rim and glass base sit at different Y positions.
+    let mouthY: CGFloat
+    let baseY: CGFloat
+
+    init(imageName: String) {
+        switch imageName {
+        case "HomeDepositJar":
+            mouthY = CGFloat(144) / CGFloat(1402)
+            baseY = CGFloat(1230) / CGFloat(1402)
+        case "HomeFixedJar":
+            mouthY = CGFloat(129) / CGFloat(1402)
+            baseY = CGFloat(1300) / CGFloat(1402)
+        default:
+            mouthY = CGFloat(110) / CGFloat(1402)
+            baseY = CGFloat(1300) / CGFloat(1402)
+        }
     }
 }
