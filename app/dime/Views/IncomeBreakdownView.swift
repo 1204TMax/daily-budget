@@ -43,15 +43,17 @@ struct IncomeBreakdownView: View {
                     }
                     .background(Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                    if snapshot.isComplete, let totalCents = snapshot.totalCents {
+                    if let totalCents = snapshot.totalCents {
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("当日合计")
                                     .font(.system(.subheadline, design: .rounded).weight(.medium))
                                     .foregroundColor(Color.SubtitleText)
-                                Text("Co-work 与 Duo 均已发布该日数据")
-                                    .font(.system(.caption, design: .rounded))
-                                    .foregroundColor(Color.SubtitleText)
+                                if !snapshot.isComplete {
+                                    Text("按已发布金额计算")
+                                        .font(.system(.caption, design: .rounded))
+                                        .foregroundColor(Color.SubtitleText)
+                                }
                             }
                             Spacer(minLength: 8)
                             Text(moneyText(cents: totalCents))
@@ -62,18 +64,12 @@ struct IncomeBreakdownView: View {
                         .padding(16)
                         .background(Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     } else {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("合计待完整发布")
-                                .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                                .foregroundColor(Color.PrimaryText)
-                            Text("只有两个应用都明确发布这一天的收入后，才显示合计。已发布的 0 会照常计入。")
-                                .font(.system(.caption, design: .rounded))
-                                .foregroundColor(Color.SubtitleText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        Text("合计金额超出可显示范围")
+                            .font(.system(.subheadline, design: .rounded))
+                            .foregroundColor(Color.SubtitleText)
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
 
                     if client.isAuthenticated {

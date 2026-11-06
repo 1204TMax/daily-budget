@@ -26,7 +26,10 @@ struct DailyAllowanceView: View {
 
     private var displayedIncome: HubIncomeDaySnapshot {
         let latest = hubClient.daySnapshot(for: yesterday)
-        return latest.hasPublishedIncome ? latest : hubClient.daySnapshot(for: budgetSourceDay)
+        if latest.hasPublishedIncome || DailyBudgetStore.calendar.component(.hour, from: now) >= 20 {
+            return latest
+        }
+        return hubClient.daySnapshot(for: budgetSourceDay)
     }
 
     private func dayKey(daysAgo: Int) -> String {
@@ -36,7 +39,7 @@ struct DailyAllowanceView: View {
     }
 
     private var incomeText: String {
-        displayedIncome.totalCents.map { BudgetHomeStyle.amount($0) } ?? "待更新"
+        displayedIncome.totalCents.map { BudgetHomeStyle.amount($0) } ?? "金额不可用"
     }
 
     var body: some View {
@@ -87,7 +90,7 @@ struct DailyAllowanceView: View {
         .alert("今日额度怎么算", isPresented: $showCalculation) {
             Button("明白了", role: .cancel) {}
         } message: {
-            Text("昨晚更新的收益，50%存款，10%预留备用，再预留下月固定开销，余下是今天的生活费。收入不够当天固定预留时，全部用于生活。今天没花完的生活费，零点后计入累计。")
+            Text("先用昨晚已发布的收益计算，缺的收入补上后重算。50%存款，10%预留备用，再预留下月固定开销，余下是今天的生活费。收入不够当天固定预留时，全部用于生活。今天没花完的生活费，零点后计入累计。")
         }
         .task(id: budgetSourceDay) { await hubClient.refresh(day: budgetSourceDay) }
         .refreshable {

@@ -234,8 +234,8 @@ final class IncomeSavingsLedger: ObservableObject {
         refresh(now: now)
     }
 
-    /// Returns only persisted, published reports for one source day. A missing app report stays
-    /// missing so callers cannot accidentally treat an incomplete day as zero income.
+    /// Returns the persisted, published amounts for one source day.
+    /// Missing reports stay optional so backfill can distinguish them from a published zero.
     func sourceDayData(for day: String) -> IncomeSavingsSourceDay {
         guard Self.isValidDay(day), let cache, storageError == nil else {
             return IncomeSavingsSourceDay(coWorkCents: nil, duoCents: nil)

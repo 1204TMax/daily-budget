@@ -131,18 +131,12 @@ final class DailyBudgetStore: ObservableObject {
             for budgetDay in try Self.days(from: switchDay, through: today) {
                 let sourceDay = try Self.sourceDay(forBudgetDay: budgetDay)
                 let source = IncomeSavingsLedger.shared.sourceDayData(for: sourceDay)
-                let income: IncomeDailyIncomeSnapshot
-                if let coWork = source.coWorkCents, let duo = source.duoCents {
-                    income = .complete(coWorkCents: coWork, duoCents: duo)
-                } else {
-                    income = .pending
-                }
                 let target = IncomeSavingsLedger.shared.fixedTargetCents(forSourceDay: sourceDay)
                 guard let target else { throw StoreError.incomeStorageUnavailable }
                 inputs.append(IncomeDailyBudgetInput(
                     budgetDay: budgetDay,
                     sourceDay: sourceDay,
-                    income: income,
+                    income: .init(coWorkCents: source.coWorkCents, duoCents: source.duoCents),
                     eligibleExpenseCents: expenses[budgetDay] ?? 0,
                     monthlyFixedTargetCents: target
                 ))

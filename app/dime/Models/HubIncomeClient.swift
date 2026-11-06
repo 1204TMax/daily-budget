@@ -98,10 +98,7 @@ struct HubIncomeDaySnapshot: Equatable, Sendable {
     let reports: [HubIncomeApp: HubIncomeReport]
     let totalCents: Int64?
     let isComplete: Bool
-
-    var hasPublishedIncome: Bool {
-        reports.values.contains { $0.state == .reported && $0.dataDate == day && $0.value != nil }
-    }
+    let hasPublishedIncome: Bool
 
     init(day: String, reports: [HubIncomeApp: HubIncomeReport]) {
         self.day = day
@@ -112,6 +109,9 @@ struct HubIncomeDaySnapshot: Equatable, Sendable {
         self.reports = completeReports
 
         var total: Int64 = 0
+        var complete = true
+        var hasPublished = false
+        var overflowed = false
         for app in HubIncomeApp.allCases {
             guard let report = completeReports[app],
                   report.app == app,
@@ -119,20 +119,21 @@ struct HubIncomeDaySnapshot: Equatable, Sendable {
                   report.dataDate == day,
                   let value = report.value,
                   let cents = Self.cents(from: value) else {
-                totalCents = nil
-                isComplete = false
-                return
+                complete = false
+                continue
             }
+            hasPublished = true
+            guard !overflowed else { continue }
             let (nextTotal, overflow) = total.addingReportingOverflow(cents)
             guard !overflow else {
-                totalCents = nil
-                isComplete = false
-                return
+                overflowed = true
+                continue
             }
             total = nextTotal
         }
-        totalCents = total
-        isComplete = true
+        totalCents = overflowed ? nil : total
+        isComplete = complete
+        hasPublishedIncome = hasPublished
     }
 
     private static func cents(from value: Decimal) -> Int64? {
@@ -382,7 +383,14 @@ final class HubIncomeClient: ObservableObject {
     }
 
     func daySnapshot(for day: String) -> HubIncomeDaySnapshot {
-        HubIncomeDaySnapshot(day: day, reports: dayReportsByDay[day] ?? [:])
+        var reports = dayReportsByDay[day] ?? [:]
+        for app in HubIncomeApp.allCases {
+            if let report = reports[app], isConfirmed(report, for: app, on: day) { continue }
+            if let persisted = persistedReport(for: app, on: day) {
+                reports[app] = persisted
+            }
+        }
+        return HubIncomeDaySnapshot(day: day, reports: reports)
     }
 
     func hasLoadedDay(_ day: String) -> Bool {
@@ -460,12 +468,41 @@ final class HubIncomeClient: ObservableObject {
     private func publishDayReports(_ reports: [HubIncomeApp: HubIncomeReport], for day: String) {
         var cached = dayReportsByDay[day] ?? [:]
         for app in HubIncomeApp.allCases {
-            let report = reports[app] ?? .failed(app: app, reportDate: day)
+            let incoming = reports[app] ?? .failed(app: app, reportDate: day)
+            let report: HubIncomeReport
+            if isConfirmed(incoming, for: app, on: day) {
+                report = incoming
+            } else if let previous = cached[app], isConfirmed(previous, for: app, on: day) {
+                report = previous
+            } else if let persisted = persistedReport(for: app, on: day) {
+                report = persisted
+            } else {
+                report = incoming
+            }
             cached[app] = report
+            _ = recordReportedIncomeIfNeeded(incoming)
             _ = recordReportedIncomeIfNeeded(report)
         }
         dayReportsByDay[day] = cached
         loadedDayRequests.insert(day)
+    }
+
+    private func isConfirmed(_ report: HubIncomeReport, for app: HubIncomeApp, on day: String) -> Bool {
+        report.app == app && HubIncomeDaySnapshot(day: day, reports: [app: report]).hasPublishedIncome
+    }
+
+    private func persistedReport(for app: HubIncomeApp, on day: String) -> HubIncomeReport? {
+        let source = IncomeSavingsLedger.shared.sourceDayData(for: day)
+        let cents = app == .cowork ? source.coWorkCents : source.duoCents
+        guard let cents else { return nil }
+        return HubIncomeReport(
+            app: app,
+            reportDate: day,
+            dataDate: day,
+            value: Decimal(cents) / Decimal(100),
+            display: nil,
+            state: .reported
+        )
     }
 
     @discardableResult
@@ -484,7 +521,12 @@ final class HubIncomeClient: ObservableObject {
         let cacheDay = report.state == .reported ? (report.dataDate ?? report.reportDate) : report.reportDate
         guard let cacheDay, Self.isValidReportDay(cacheDay) else { return }
         var cached = dayReportsByDay[cacheDay] ?? [:]
-        cached[report.app] = report
+        let previousIsConfirmed = cached[report.app].map {
+            isConfirmed($0, for: report.app, on: cacheDay)
+        } ?? false
+        if isConfirmed(report, for: report.app, on: cacheDay) || !previousIsConfirmed {
+            cached[report.app] = report
+        }
         dayReportsByDay[cacheDay] = cached
     }
 

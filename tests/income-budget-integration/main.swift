@@ -65,6 +65,14 @@ private func runIncomeBudgetLedgerAccessors() throws {
     precondition(ledger.record(report: income(.cowork, "2026-11-04", "25.00"), now: beijingDay("2026-11-06")))
     precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-04") == 500_000,
         "the next new source day freezes the edited target once it is settled")
+    let firstReport = ledger.sourceDayData(for: "2026-11-04")
+    precondition(firstReport.coWorkCents == 2_500 && firstReport.duoCents == nil,
+        "one published amount is stored without saving a fake zero for the missing app")
+    precondition(ledger.record(report: income(.duo, "2026-11-04", "5.00"), now: beijingDay("2026-11-06")))
+    precondition(ledger.record(report: income(.duo, "2026-11-04", "5.00"), now: beijingDay("2026-11-06")))
+    let bothReports = ledger.sourceDayData(for: "2026-11-04")
+    precondition(bothReports.coWorkCents == 2_500 && bothReports.duoCents == 500,
+        "backfill replaces the app's entry for the original day without doubling it")
 
     try ledger.setFixedFundingTarget(cents: 700_000, now: beijingDay("2026-12-01"))
     precondition(ledger.record(report: income(.cowork, "2026-11-29", "10.00"), now: beijingDay("2026-12-01")))
@@ -78,6 +86,7 @@ private func runIncomeBudgetLedgerAccessors() throws {
     precondition(reopened.fixedFundedCents(beforeSourceDay: "2026-11-03", budgetMonth: "2026-11") == 40_333)
     precondition(reopened.fixedFundedCents(beforeSourceDay: "2026-11-03", budgetMonth: "2026-12") == 0)
     precondition(reopened.sourceDayData(for: "2026-11-03") == source)
+    precondition(reopened.sourceDayData(for: "2026-11-04") == bothReports)
 }
 
 try await MainActor.run {

@@ -1,10 +1,16 @@
 import Foundation
 
-/// A complete daily snapshot is required before an income-based allowance can be
-/// calculated. A missing app report is represented as `pending`, never as zero.
-public enum IncomeDailyIncomeSnapshot: Equatable {
-    case complete(coWorkCents: Int64, duoCents: Int64)
-    case pending
+/// An absent report contributes zero to the calculation until that app reports.
+public struct IncomeDailyIncomeSnapshot: Equatable {
+    public let coWorkCents: Int64?
+    public let duoCents: Int64?
+
+    public init(coWorkCents: Int64? = nil, duoCents: Int64? = nil) {
+        self.coWorkCents = coWorkCents
+        self.duoCents = duoCents
+    }
+
+    var isComplete: Bool { coWorkCents != nil && duoCents != nil }
 }
 
 public enum IncomeDailyBudgetStatus: Equatable {
@@ -41,7 +47,7 @@ public struct IncomeDailyBudgetDayResult: Equatable {
     public let sourceDay: String
     public let incomeStatus: IncomeDailyBudgetStatus
     public let budgetStatus: IncomeDailyBudgetStatus
-    public let grossIncomeCents: Int64?
+    public let grossIncomeCents: Int64
     public let dailyFixedTargetCents: Int64
     public let depositCents: Int64?
     public let activeReserveCents: Int64?
@@ -127,7 +133,7 @@ public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
 /// Replays daily income allocations from a migration opening balance. A budget
 /// day uses the actual income source day two Beijing calendar days earlier; the
 /// intervening day is the evening settlement day. Callers should pass every day
-/// in the range, using `.pending` for incomplete reports.
+/// in the range, including days without a published report.
 public enum IncomeDailyBudgetCalculator {
     public static func calculate(
         inputs: [IncomeDailyBudgetInput],
@@ -214,12 +220,9 @@ public enum IncomeDailyBudgetCalculator {
 
         let switchBudgetMonth = String(switchBudgetDay.prefix(7))
         var fixedFundedByBudgetMonth: [String: Int64] = [:]
-        var fixedFundingKnownMonths = Set<String>()
         if let openingFixedFundingCents {
             fixedFundedByBudgetMonth[switchBudgetMonth] = openingFixedFundingCents
-            fixedFundingKnownMonths.insert(switchBudgetMonth)
         }
-        var fixedFundingUnknownMonths = Set<String>()
 
         var bufferBalance: Int64? = openingBufferCents
         var results: [IncomeDailyBudgetDayResult] = []
@@ -229,9 +232,8 @@ public enum IncomeDailyBudgetCalculator {
             let input = inputByDay[budgetDay]!
             let budgetDate = date(for: budgetDay, calendar: calendar)!
             let budgetMonth = String(budgetDay.prefix(7))
-            if budgetMonth != switchBudgetMonth && !fixedFundingUnknownMonths.contains(budgetMonth) {
-                fixedFundingKnownMonths.insert(budgetMonth)
-                fixedFundedByBudgetMonth[budgetMonth] = fixedFundedByBudgetMonth[budgetMonth] ?? 0
+            if budgetMonth != switchBudgetMonth && fixedFundedByBudgetMonth[budgetMonth] == nil {
+                fixedFundedByBudgetMonth[budgetMonth] = 0
             }
             let fixedDayTarget = try dailyFixedTarget(
                 monthlyTarget: input.monthlyFixedTargetCents,
@@ -241,35 +243,11 @@ public enum IncomeDailyBudgetCalculator {
             )
             let bufferThroughYesterday = bufferBalance
 
-            guard case .complete(let coWorkCents, let duoCents) = input.income else {
-                fixedFundingKnownMonths.remove(budgetMonth)
-                fixedFundingUnknownMonths.insert(budgetMonth)
-                bufferBalance = nil
-                results.append(IncomeDailyBudgetDayResult(
-                    budgetDay: budgetDay,
-                    sourceDay: input.sourceDay,
-                    incomeStatus: .pending,
-                    budgetStatus: .pending,
-                    grossIncomeCents: nil,
-                    dailyFixedTargetCents: fixedDayTarget,
-                    depositCents: nil,
-                    activeReserveCents: nil,
-                    fixedReserveCents: nil,
-                    livingBudgetCents: nil,
-                    eligibleExpenseCents: input.eligibleExpenseCents,
-                    todayRemainingCents: nil,
-                    bufferThroughYesterdayCents: bufferThroughYesterday,
-                    bufferIncludingTodayCents: nil,
-                    bufferAtDayCloseCents: nil,
-                    todayUnspentLivingCents: nil,
-                    todayOverspendCents: nil,
-                    availableBufferBeforeOverspendCents: nil,
-                    uncoveredOverspendCents: nil
-                ))
-                continue
-            }
-
-            let grossIncome = try checkedAdd(coWorkCents, duoCents, operation: "adding the two app incomes")
+            let grossIncome = try checkedAdd(
+                input.income.coWorkCents ?? 0,
+                input.income.duoCents ?? 0,
+                operation: "adding the available app incomes"
+            )
             let allocatableIncome = max(0, grossIncome)
             let deposit: Int64
             let activeReserve: Int64
@@ -296,8 +274,7 @@ public enum IncomeDailyBudgetCalculator {
                     fixedReserve = 0
                     livingBudget = remainder
                     budgetStatus = .ready
-                } else if fixedFundingKnownMonths.contains(budgetMonth) {
-                    let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth] ?? 0
+                } else if let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth] {
                     let targetRemainder = input.monthlyFixedTargetCents > alreadyFunded
                         ? input.monthlyFixedTargetCents - alreadyFunded
                         : 0
@@ -312,8 +289,7 @@ public enum IncomeDailyBudgetCalculator {
                 }
             }
 
-            if fixedFundingKnownMonths.contains(budgetMonth), let fixedReserve {
-                let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth] ?? 0
+            if let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth], let fixedReserve {
                 fixedFundedByBudgetMonth[budgetMonth] = try checkedAdd(
                     alreadyFunded,
                     fixedReserve,
@@ -369,7 +345,7 @@ public enum IncomeDailyBudgetCalculator {
             results.append(IncomeDailyBudgetDayResult(
                 budgetDay: budgetDay,
                 sourceDay: input.sourceDay,
-                incomeStatus: .ready,
+                incomeStatus: input.income.isComplete ? .ready : .pending,
                 budgetStatus: budgetStatus,
                 grossIncomeCents: grossIncome,
                 dailyFixedTargetCents: fixedDayTarget,
