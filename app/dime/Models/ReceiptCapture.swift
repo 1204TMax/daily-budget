@@ -36,7 +36,7 @@ struct ReceiptRecognizeResponse: Decodable {
 
 struct ValidatedReceipt {
     let amountCents: Int64
-    let categoryID: String
+    let categoryID: String?
     let bookID: String
     let merchant: String?
     let note: String?
@@ -56,7 +56,6 @@ enum ReceiptCaptureModelError: Error, LocalizedError {
     case unsupportedModel
     case unsupportedInputMode
     case invalidAmount
-    case invalidCategory
     case invalidBook
     case invalidDate
     case invalidTextField
@@ -73,8 +72,6 @@ enum ReceiptCaptureModelError: Error, LocalizedError {
             return "工作台没有确认使用截图进行图片识别，本次未记账；请检查工作台的图片识别接口。"
         case .invalidAmount:
             return "无法确认唯一且有效的付款金额，本次未记账。"
-        case .invalidCategory:
-            return "无法确认当前账本中的支出分类，本次未记账。"
         case .invalidBook:
             return "服务器返回的账本与当前选择不一致，本次未记账。"
         case .invalidDate:
@@ -155,10 +152,6 @@ enum ReceiptCaptureModel {
               amountCents <= 1_000_000_000 else {
             throw ReceiptCaptureModelError.invalidAmount
         }
-        guard let categoryID = clean(response.categoryId), !categoryID.isEmpty else {
-            throw ReceiptCaptureModelError.invalidCategory
-        }
-
         let occurredAt: Date
         if let rawDate = response.occurredAt {
             guard let parsed = parseISO8601(rawDate),
@@ -181,7 +174,7 @@ enum ReceiptCaptureModel {
         do {
             return ValidatedReceipt(
                 amountCents: amountCents,
-                categoryID: categoryID,
+                categoryID: clean(response.categoryId),
                 bookID: expectedBookID,
                 merchant: try clean(response.merchant, maximumLength: 160),
                 note: try clean(response.note, maximumLength: 500),
@@ -612,8 +605,15 @@ public final class ReceiptCapture {
             return ReceiptCaptureOutcome(message: "连接工作台超时；请确认网络后重试，本次未记账。")
         } catch ReceiptServiceError.httpStatus(let status) {
             return ReceiptCaptureOutcome(message: "工作台暂时无法识别（HTTP \(status)）；请稍后重试，本次未记账。")
+        } catch ReceiptServiceError.invalidResponse {
+            return ReceiptCaptureOutcome(message: "工作台返回的识别结果无法读取，本次未记账。")
+        } catch let error as URLError {
+            if error.code == .cancelled || Task.isCancelled {
+                return ReceiptCaptureOutcome(message: "截图识别已取消，本次未记账。")
+            }
+            return ReceiptCaptureOutcome(message: "连接工作台失败（\(error.code.rawValue)），本次未记账。")
         } catch {
-            return ReceiptCaptureOutcome(message: "工作台识别发生未分类错误；请检查网络或稍后重试，本次未记账。")
+            return ReceiptCaptureOutcome(message: "截图识别未能完成，本次未记账。")
         }
 
         guard response.captureId == analysis.requestCaptureID,
@@ -655,8 +655,8 @@ public final class ReceiptCapture {
             switch try save(receipt, transactionID: transactionID, in: context, catalog: .shared) {
             case .saved(let categoryName):
                 let amount = Self.money(receipt.amountCents)
-                let description = receipt.note ?? receipt.merchant ?? categoryName
-                return ReceiptCaptureOutcome(message: "已记账：\(description) · \(amount)。")
+                let details = [receipt.note ?? receipt.merchant, categoryName, amount].compactMap { $0 }
+                return ReceiptCaptureOutcome(message: "已记账：\(details.joined(separator: " · "))。")
             case .duplicate:
                 return ReceiptCaptureOutcome(message: "这张付款截图已记过，没有重复记账。")
             }
@@ -813,10 +813,15 @@ public final class ReceiptCapture {
         }
 
         do {
-            guard catalog.selectedBookID == receipt.bookID,
-                  let record = catalog.record(bookID: receipt.bookID, categoryID: receipt.categoryID),
-                  record.bookId == receipt.bookID,
-                  record.type == 0 else {
+            guard catalog.selectedBookID == receipt.bookID else {
+                throw ReceiptCaptureSaveError.catalogUnavailable
+            }
+            let expenseCategories = catalog.categories.filter { $0.bookId == receipt.bookID && $0.type == 0 }
+            let preferred = expenseCategories.first { $0.id == receipt.categoryID }
+            let other = expenseCategories.first {
+                $0.parentId == nil && ($0.name == "其他" || $0.name == "其它")
+            }
+            guard let record = preferred ?? other else {
                 throw ReceiptCaptureSaveError.catalogUnavailable
             }
             let category = try catalog.managedCategory(for: record, context: context)

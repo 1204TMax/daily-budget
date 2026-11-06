@@ -84,6 +84,18 @@ let visionReceipt = try ReceiptCaptureModel.validateReadyResponse(
 expect(visionReceipt.amountCents == 1230, "A vision response must preserve exact integer cents.")
 expect(visionReceipt.note == "购买咖啡", "The semantic purchase description must survive native validation.")
 
+let noCategoryJSON = visionJSON.replacingOccurrences(of: #""categoryId":"5","#, with: "")
+let noCategoryResponse = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(noCategoryJSON.utf8))
+let noCategoryReceipt = try ReceiptCaptureModel.validateReadyResponse(
+    noCategoryResponse,
+    expectedCaptureID: String(repeating: "a", count: 64),
+    expectedBookID: "1",
+    capturedAt: captureDate
+)
+expect(noCategoryReceipt.categoryID == nil && noCategoryReceipt.amountCents == 1230,
+       "A confirmed expense without a category can be assigned to the local fallback.")
+
+
 let legacyOCRJSON = #"{"requestId":"old-ocr-cache","captureId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"ready","amountCents":1230,"categoryId":"5","bookId":"1","merchant":"星巴克","note":"购买咖啡","occurredAt":"2026-11-04T10:20:00","dateSource":"ocr","model":"deepseek-flash"}"#
 let legacyOCRResponse = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(legacyOCRJSON.utf8))
 do {
