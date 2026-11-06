@@ -227,7 +227,7 @@ private func testLiveBufferAndDayCloseSettlement() throws {
 private func testVisibleLivingSavingsAndConfirmedFixedFunding() throws {
     let november5 = input("2026-11-05", income: .init(coWorkCents: 125_000, duoCents: 25_000), expenses: 4_200)
     let firstDay = try calculate([november5], openingBuffer: 1_000, openingFixed: 40_333)
-    try check(firstDay.today.todayUnspentLivingCents == 45_633, "today's savings are the remainder after one expense deduction")
+    try check(firstDay.today.todayRemainingCents == 45_633, "today's signed living balance is the remainder after one expense deduction")
     try check(firstDay.savedLivingThroughTodayCents == 45_633, "the cumulative display includes today's remainder without old balance or active reserve")
     try check(firstDay.today.fixedReserveCents == 10_167, "the prior opening funding does not change the daily deduction")
     try check(firstDay.today.fixedReserveCents! + 40_333 == 50_500, "the confirmed fixed funding is counted once")
@@ -239,10 +239,27 @@ private func testVisibleLivingSavingsAndConfirmedFixedFunding() throws {
     try check(pendingToday.savedLivingThroughTodayCents == 45_633, "a zero-income day without spending preserves cumulative savings")
 
     let november6 = input("2026-11-06", income: .init(coWorkCents: 100_000, duoCents: 0), expenses: 100_000)
-    let nextDay = try calculate([november5, november6], openingFixed: 40_333)
-    try check(nextDay.savedLivingThroughTodayCents == 0, "today's overspending reduces the live savings to zero")
-    let dayAfterOverdraft = try calculate([november5, november6, input("2026-11-07")], openingFixed: 40_333)
-    try check(dayAfterOverdraft.savedLivingThroughTodayCents == 0, "the overdraft is carried across midnight without another deduction")
+    let overspentDay = try calculate([november5, november6], openingFixed: 40_333)
+    try check(overspentDay.days[1].todayRemainingCents == -70_167, "today's signed living balance keeps the full overspend")
+    try check(overspentDay.savedLivingThroughTodayCents == -24_534, "cumulative savings add the signed daily balance without a zero floor")
+
+    let sameIncomeWithoutSpending = try calculate([
+        november5,
+        input("2026-11-06", income: .init(coWorkCents: 100_000, duoCents: 0), expenses: 0)
+    ], openingFixed: 40_333)
+    try check(
+        overspentDay.days[1].depositCents == 50_000 && overspentDay.days[1].depositCents == sameIncomeWithoutSpending.days[1].depositCents,
+        "living expenses do not change the daily deposit"
+    )
+    try check(
+        overspentDay.days[1].fixedReserveCents == 10_167 && overspentDay.days[1].fixedReserveCents == sameIncomeWithoutSpending.days[1].fixedReserveCents,
+        "living expenses do not change the daily fixed allocation"
+    )
+
+    let november7 = input("2026-11-07", income: .init(coWorkCents: 100_000, duoCents: 0), expenses: 0)
+    let afterPositiveDay = try calculate([november5, november6, november7], openingFixed: 40_333)
+    try check(afterPositiveDay.days[2].todayRemainingCents == 29_833, "the following day's positive living balance is available")
+    try check(afterPositiveDay.savedLivingThroughTodayCents == 5_299, "the following day's savings offset the carried deficit exactly once")
 }
 
 private func testOverdraftFloorAndUncoveredAmount() throws {

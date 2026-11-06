@@ -75,13 +75,12 @@ public struct IncomeDailyBudgetResult: Equatable {
     /// Inputs are validated to cover at least one day, so `today` is present.
     public var today: IncomeDailyBudgetDayResult { days[days.count - 1] }
 
-    /// Replays the living savings balance through today using the current spending.
+    /// Adds each day's signed living balance, including overspending carried forward.
     public var savedLivingThroughTodayCents: Int64? {
         var saved: Int64 = 0
         for day in days {
-            guard let unspent = day.todayUnspentLivingCents,
-                  let overspend = day.todayOverspendCents else { return nil }
-            let (next, overflow) = max(0, saved - overspend).addingReportingOverflow(unspent)
+            guard let remaining = day.todayRemainingCents else { return nil }
+            let (next, overflow) = saved.addingReportingOverflow(remaining)
             guard !overflow else { return nil }
             saved = next
         }
