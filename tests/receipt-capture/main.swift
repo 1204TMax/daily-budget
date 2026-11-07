@@ -186,4 +186,50 @@ let imageMetadata = ReceiptCaptureModel.connectionFailureMetadata(for: imageURLE
 expect(imageMetadata["failingScheme"] == "data" && !String(describing: imageMetadata).contains("cHJpdmF0ZS"),
        "Even a data URL error must not persist image bytes.")
 
+var uploadRequest = URLRequest(url: ReceiptCaptureModel.endpoint)
+uploadRequest.httpMethod = "POST"
+uploadRequest.setValue("Bearer fixture", forHTTPHeaderField: "Authorization")
+let unchangedBody = Data(#"{"captureId":"fixture-stable-id","imageDataUrl":"fixture-image"}"#.utf8)
+let uploadResponse = HTTPURLResponse(url: ReceiptCaptureModel.endpoint, statusCode: 200, httpVersion: nil, headerFields: nil)!
+var uploadAttempts: [Int] = []
+let recoveredUpload = try await ReceiptCaptureModel.uploadWithBadURLRecovery(request: uploadRequest, body: unchangedBody) { request, body, attempt in
+    uploadAttempts.append(attempt)
+    expect(request.url == uploadRequest.url && request.httpMethod == "POST", "Retry must preserve URL and method.")
+    expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture", "Retry must preserve the existing session header.")
+    expect(body == unchangedBody, "Retry must reuse the exact encoded body and capture ID.")
+    expect(request.httpBody == nil, "The body is supplied directly to the upload API.")
+    if attempt == 1 { throw URLError(.badURL, userInfo: [NSURLErrorFailingURLErrorKey: ReceiptCaptureModel.endpoint]) }
+    return (Data("ok".utf8), uploadResponse)
+}
+expect(uploadAttempts == [1, 2] && recoveredUpload.0 == Data("ok".utf8), "One matching intermittent badURL can recover once.")
+var failedUploadAttempts = 0
+do {
+    _ = try await ReceiptCaptureModel.uploadWithBadURLRecovery(request: uploadRequest, body: unchangedBody) { _, _, _ in
+        failedUploadAttempts += 1
+        throw URLError(.badURL, userInfo: [NSURLErrorFailingURLErrorKey: ReceiptCaptureModel.endpoint])
+    }
+    fatalError("A repeated failure must be returned.")
+} catch let error as URLError {
+    expect(error.code == .badURL && failedUploadAttempts == 2, "Recovery must stop after the second failed attempt.")
+}
+for failure in [URLError(.timedOut), URLError(.badURL, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: "https://example.invalid/")!])] {
+    var count = 0
+    do {
+        _ = try await ReceiptCaptureModel.uploadWithBadURLRecovery(request: uploadRequest, body: unchangedBody) { _, _, _ in
+            count += 1
+            throw failure
+        }
+        fatalError("A non-retryable error must be returned.")
+    } catch {
+        expect(count == 1, "Timeouts and genuinely mismatched URLs must not be retried.")
+    }
+}
+var businessFailureCalls = 0
+let rejection = HTTPURLResponse(url: ReceiptCaptureModel.endpoint, statusCode: 429, httpVersion: nil, headerFields: nil)!
+_ = try await ReceiptCaptureModel.uploadWithBadURLRecovery(request: uploadRequest, body: unchangedBody) { _, _, _ in
+    businessFailureCalls += 1
+    return (Data(), rejection)
+}
+expect(businessFailureCalls == 1, "An HTTP business rejection must not trigger network recovery.")
+
 print("Receipt capture model fixtures passed.")

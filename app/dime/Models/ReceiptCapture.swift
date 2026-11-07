@@ -135,6 +135,25 @@ enum ReceiptCaptureModel {
     private static let paymentLabelOnlyPattern = #"(?:商户订单编号|商户订单号|商户单号|商家单号|交易单号|支付订单号|支付单号|订单编号|订单号|交易流水号|支付流水号|流水号|merchant\s+order\s*(?:id|number|no\.?)|transaction\s*(?:id|number|no\.?)|payment\s*(?:id|number|no\.?)|order\s*(?:id|number|no\.?)|transaction\s+reference)\s*[:：#]?\s*$"#
     private static let followingLineReferencePattern = #"^\s*[:：#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{11,})\s*$"#
 
+    static let endpoint = URL(string: "https://hub.example.com/api/mobile/recognize")!
+
+    @MainActor
+    static func uploadWithBadURLRecovery(
+        request: URLRequest,
+        body: Data,
+        upload: (URLRequest, Data, Int) async throws -> (Data, URLResponse)
+    ) async throws -> (Data, URLResponse) {
+        do {
+            return try await upload(request, body, 1)
+        } catch let error as URLError {
+            let rawURL = (error as NSError).userInfo[NSURLErrorFailingURLStringErrorKey] as? String
+            let failingURL = error.failingURL ?? rawURL.flatMap { URL(string: $0) }
+            guard error.code == .badURL, request.url == endpoint, failingURL == endpoint else { throw error }
+            guard !Task.isCancelled else { throw URLError(.cancelled) }
+            return try await upload(request, body, 2)
+        }
+    }
+
     static func connectionFailureMetadata(for error: URLError, at date: Date) -> [String: String] {
         let knownDomains = [NSURLErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, "kCFErrorDomainCFNetwork"]
         let rawURLString = (error as NSError).userInfo[NSURLErrorFailingURLStringErrorKey] as? String
@@ -146,7 +165,7 @@ enum ReceiptCaptureModel {
             "stage": "url_session",
             "errorDomain": NSURLErrorDomain,
             "errorCode": String(error.code.rawValue),
-            "endpoint": "https://hub.example.com/api/mobile/recognize",
+            "endpoint": endpoint.absoluteString,
             "failingURLPresent": String(url != nil),
             "failingURLStringPresent": String(rawURLString != nil),
             "failingScheme": ["https", "http", "data", "file", "missing"].contains(scheme) ? scheme : "other",
@@ -595,7 +614,7 @@ private final class ReceiptRedirectPolicy: NSObject, URLSessionTaskDelegate {
 public final class ReceiptCapture {
     public static let shared = ReceiptCapture()
 
-    private static let endpoint = URL(string: "https://hub.example.com/api/mobile/recognize")!
+    private static let endpoint = ReceiptCaptureModel.endpoint
 
     private init() {}
 
@@ -787,7 +806,7 @@ public final class ReceiptCapture {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("https://hub.example.com", forHTTPHeaderField: "Origin")
         request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONEncoder().encode(body)
+        let uploadBody = try JSONEncoder().encode(body)
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
@@ -797,16 +816,28 @@ public final class ReceiptCapture {
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 30
 
-        let redirectPolicy = ReceiptRedirectPolicy()
-        let session = URLSession(configuration: configuration, delegate: redirectPolicy, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-
         let data: Data
         let response: URLResponse
+        var attempts = 0
+        var lastConnectionError: URLError?
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await ReceiptCaptureModel.uploadWithBadURLRecovery(request: request, body: uploadBody) { request, body, attempt in
+                attempts = attempt
+                let redirectPolicy = ReceiptRedirectPolicy()
+                let session = URLSession(configuration: configuration, delegate: redirectPolicy, delegateQueue: nil)
+                defer { session.finishTasksAndInvalidate() }
+                do {
+                    return try await session.upload(for: request, from: body)
+                } catch let error as URLError {
+                    lastConnectionError = error
+                    if error.code != .cancelled { self.recordConnectionFailure(error, attempt: attempt) }
+                    throw error
+                }
+            }
+            if attempts == 2, let error = lastConnectionError {
+                recordConnectionFailure(error, attempt: attempts, recovered: true, httpStatus: (response as? HTTPURLResponse)?.statusCode)
+            }
         } catch let error as URLError {
-            if error.code != .cancelled { recordConnectionFailure(error) }
             switch error.code {
             case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
                 throw ReceiptServiceError.networkUnavailable
@@ -851,10 +882,13 @@ public final class ReceiptCapture {
         }
     }
 
-    private func recordConnectionFailure(_ error: URLError) {
+    private func recordConnectionFailure(_ error: URLError, attempt: Int = 1, recovered: Bool = false, httpStatus: Int? = nil) {
         var metadata = ReceiptCaptureModel.connectionFailureMetadata(for: error, at: Date())
         metadata["appVersion"] = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         metadata["appBuild"] = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        metadata["attemptCount"] = String(attempt)
+        metadata["connectionRecoveredAfterRetry"] = String(recovered)
+        metadata["httpStatus"] = httpStatus.map(String.init)
         do {
             let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             let data = try JSONEncoder().encode(metadata)
