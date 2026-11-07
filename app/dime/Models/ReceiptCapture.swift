@@ -146,8 +146,23 @@ enum ReceiptCaptureModel {
     }
 
     static func deduplicationKey(pixelCaptureID: String, ocrText: String) -> ReceiptDeduplicationKey {
+        if ocrText.range(of: #"(?:^|\n)\s*(?:退款状态\s*[:：]?\s*)?(?:已退款|退款成功|退款已完成|退款完成|已完成退款|退款已到账|退款到账成功|已退回|已退给|已退还给)"#, options: .regularExpression) != nil {
+            guard let source = paymentSource(in: ocrText),
+                  let reference = labeledReference(
+                    in: ocrText,
+                    pattern: #"(?:退款(?:订单)?(?:编号|单号|流水号|号)|refund\s*(?:id|number|no\.?))\s*[:：#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{11,})"#,
+                    labelOnlyPattern: #"(?:退款(?:订单)?(?:编号|单号|流水号|号)|refund\s*(?:id|number|no\.?))\s*[:：#]?\s*$"#
+                  ) else {
+                return ReceiptDeduplicationKey(identifier: pixelCaptureID, usesBusinessReference: false)
+            }
+            var identityData = Data("com.example.personalbudget.receipt-refund-dedup.v1\u{0}".utf8)
+            identityData.append(Data(source.utf8))
+            identityData.append(0)
+            identityData.append(Data(reference.utf8))
+            return ReceiptDeduplicationKey(identifier: sha256Hex(identityData), usesBusinessReference: true)
+        }
         guard let source = paymentSource(in: ocrText),
-              let reference = labeledPaymentReference(in: ocrText) else {
+              let reference = labeledReference(in: ocrText, pattern: paymentReferencePattern, labelOnlyPattern: paymentLabelOnlyPattern) else {
             return ReceiptDeduplicationKey(identifier: pixelCaptureID, usesBusinessReference: false)
         }
 
@@ -239,11 +254,11 @@ enum ReceiptCaptureModel {
         return value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func labeledPaymentReference(in text: String) -> String? {
+    private static func labeledReference(in text: String, pattern: String, labelOnlyPattern: String) -> String? {
         let lines = text.components(separatedBy: .newlines)
         var references = Set<String>()
-        let labelExpression = try? NSRegularExpression(pattern: paymentReferencePattern, options: [.caseInsensitive])
-        let labelOnlyExpression = try? NSRegularExpression(pattern: paymentLabelOnlyPattern, options: [.caseInsensitive])
+        let labelExpression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+        let labelOnlyExpression = try? NSRegularExpression(pattern: labelOnlyPattern, options: [.caseInsensitive])
         let valueExpression = try? NSRegularExpression(pattern: followingLineReferencePattern)
         guard let labelExpression, let labelOnlyExpression, let valueExpression else { return nil }
 

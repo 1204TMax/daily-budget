@@ -128,4 +128,41 @@ let nullDirectionJSON = visionJSON.replacingOccurrences(of: #""transactionType":
 expect((try? JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(nullDirectionJSON.utf8))) == nil,
        "An explicit null transaction direction must be rejected rather than guessed.")
 
+let paymentMentioningAnOlderRefund = ReceiptCaptureModel.deduplicationKey(
+    pixelCaptureID: String(repeating: "3", count: 64),
+    ocrText: firstScreenshotText + "\n备注：上次退款成功"
+)
+expect(paymentMentioningAnOlderRefund.identifier == first.identifier,
+       "A purchase note mentioning an old refund must preserve ordinary payment deduplication.")
+
+let refunded = ReceiptCaptureModel.deduplicationKey(
+    pixelCaptureID: String(repeating: "e", count: 64),
+    ocrText: "支付宝\n已退款\n交易单号：ALI202611040001\n退款单号：REF202611070001\n+6.90元"
+)
+for status in ["已退回", "已退还给对方", "已完成退款", "退款已到账"] {
+    let alternative = ReceiptCaptureModel.deduplicationKey(
+        pixelCaptureID: String(repeating: "4", count: 64),
+        ocrText: "支付宝\n\(status)\n交易单号：ALI202611040001\n退款单号：REF202611070001\n+6.90元"
+    )
+    expect(alternative.identifier == refunded.identifier,
+           "Completed refund status variants must use the same refund identity.")
+}
+let sameRefund = ReceiptCaptureModel.deduplicationKey(
+    pixelCaptureID: String(repeating: "f", count: 64),
+    ocrText: "支付宝\n退款成功\n交易单号：ALI202611040001\n退款单号：REF202611070001\n+6.90元"
+)
+let anotherRefund = ReceiptCaptureModel.deduplicationKey(
+    pixelCaptureID: String(repeating: "1", count: 64),
+    ocrText: "支付宝\n已退款\n交易单号：ALI202611040001\n退款单号：REF202611070002\n+6.90元"
+)
+expect(refunded.identifier != first.identifier, "A refund must not collide with its original expense.")
+expect(refunded.identifier == sameRefund.identifier, "One refund ID remains stable across screenshots.")
+expect(refunded.identifier != anotherRefund.identifier, "Distinct partial refunds remain distinct even on the same order.")
+let refundWithoutReference = ReceiptCaptureModel.deduplicationKey(
+    pixelCaptureID: String(repeating: "2", count: 64),
+    ocrText: "支付宝\n已退款\n交易单号：ALI202611040001\n+6.90元"
+)
+expect(refundWithoutReference.identifier == String(repeating: "2", count: 64),
+       "A refund without its own ID must use pixels rather than the original payment reference.")
+
 print("Receipt capture model fixtures passed.")
