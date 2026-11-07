@@ -75,6 +75,13 @@ public struct IncomeDailyBudgetResult: Equatable {
     /// Inputs are validated to cover at least one day, so `today` is present.
     public var today: IncomeDailyBudgetDayResult { days[days.count - 1] }
 
+    /// Today's balance first covers any negative cumulative balance from earlier days.
+    public var todaySavedLivingCents: Int64? {
+        guard let remaining = today.todayRemainingCents,
+              let cumulative = savedLivingThroughTodayCents else { return nil }
+        return min(remaining, cumulative)
+    }
+
     /// Adds each day's signed living balance, including overspending carried forward.
     public var savedLivingThroughTodayCents: Int64? {
         var saved: Int64 = 0

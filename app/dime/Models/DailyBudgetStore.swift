@@ -44,7 +44,7 @@ final class DailyBudgetStore: ObservableObject {
     var todayStartingCents: Int64? { incomeResult?.today.livingBudgetCents }
     var todayRemainingCents: Int64? { incomeResult?.today.todayRemainingCents }
     var todayDepositCents: Int64? { incomeResult?.today.depositCents }
-    var todaySavedCents: Int64? { todayRemainingCents }
+    var todaySavedCents: Int64? { incomeResult?.todaySavedLivingCents }
 
     private init() {}
 

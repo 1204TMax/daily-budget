@@ -229,11 +229,13 @@ private func testVisibleLivingSavingsAndConfirmedFixedFunding() throws {
     let firstDay = try calculate([november5], openingBuffer: 1_000, openingFixed: 40_333)
     try check(firstDay.today.todayRemainingCents == 45_633, "today's signed living balance is the remainder after one expense deduction")
     try check(firstDay.savedLivingThroughTodayCents == 45_633, "the cumulative display includes today's remainder without old balance or active reserve")
+    try check(firstDay.todaySavedLivingCents == 45_633, "without historical debt today's saved amount equals the day's balance")
     try check(firstDay.today.fixedReserveCents == 10_167, "the prior opening funding does not change the daily deduction")
     try check(firstDay.today.fixedReserveCents! + 40_333 == 50_500, "the confirmed fixed funding is counted once")
 
     let afterMidnight = try calculate([november5, input("2026-11-06")], openingFixed: 40_333)
     try check(afterMidnight.savedLivingThroughTodayCents == 45_633, "midnight carries yesterday's remainder exactly once")
+    try check(afterMidnight.todaySavedLivingCents == 0, "past positive savings do not inflate today's saved amount")
 
     let pendingToday = try calculate([november5, input("2026-11-06", income: .init())], openingFixed: 40_333)
     try check(pendingToday.savedLivingThroughTodayCents == 45_633, "a zero-income day without spending preserves cumulative savings")
@@ -260,6 +262,24 @@ private func testVisibleLivingSavingsAndConfirmedFixedFunding() throws {
     let afterPositiveDay = try calculate([november5, november6, november7], openingFixed: 40_333)
     try check(afterPositiveDay.days[2].todayRemainingCents == 29_833, "the following day's positive living balance is available")
     try check(afterPositiveDay.savedLivingThroughTodayCents == 5_299, "the following day's savings offset the carried deficit exactly once")
+    try check(afterPositiveDay.todaySavedLivingCents == 5_299, "today's saved display also subtracts the prior negative cumulative balance")
+
+    let backdatedExpense = input("2026-11-06", income: .init(coWorkCents: 100_000), expenses: 110_000)
+    let historyRevised = try calculate([november5, backdatedExpense, november7], openingFixed: 40_333)
+    try check(historyRevised.todaySavedLivingCents == -4_701 && historyRevised.savedLivingThroughTodayCents == -4_701,
+        "a backdated expense changes both today's saved amount and the cumulative balance")
+
+    let smallPositiveDay = input("2026-11-07", income: .init(coWorkCents: 10_000), fixedTarget: 0)
+    let debtRemaining = try calculate([november5, november6, smallPositiveDay], openingFixed: 40_333)
+    try check(debtRemaining.today.todayRemainingCents == 4_000, "the daily living balance stays separately available")
+    try check(debtRemaining.todaySavedLivingCents == -20_534 && debtRemaining.savedLivingThroughTodayCents == -20_534,
+        "both saved displays remain negative until the carried deficit is covered")
+
+    let november8 = input("2026-11-08", income: .init(coWorkCents: 100_000), expenses: 0)
+    let debtCleared = try calculate([november5, november6, november7, november8], openingFixed: 40_333)
+    try check(debtCleared.todaySavedLivingCents == debtCleared.today.todayRemainingCents,
+        "after debt is covered it is not subtracted again on subsequent days")
+    try check(debtCleared.savedLivingThroughTodayCents == 35_132, "cumulative savings continue from the covered balance")
 }
 
 private func testOverdraftFloorAndUncoveredAmount() throws {
