@@ -5,6 +5,7 @@ struct ReceiptRecognizeRequest: Encodable {
     let captureId: String
     let bookId: String
     let capturedAt: String
+    let supportsIncome: Bool
 }
 
 #if !RECEIPT_MODEL_ONLY
@@ -16,6 +17,14 @@ import Vision
 
 public struct ReceiptCaptureOutcome {
     public let message: String
+}
+
+enum ReceiptTransactionType: String, Decodable, Equatable {
+    case expense
+    case income
+
+    var isIncome: Bool { self == .income }
+    var title: String { isIncome ? "收入" : "支出" }
 }
 
 struct ReceiptRecognizeResponse: Decodable {
@@ -32,12 +41,51 @@ struct ReceiptRecognizeResponse: Decodable {
     let dateSource: String?
     let model: String?
     let inputMode: String?
+    let transactionType: ReceiptTransactionType
+
+    private enum CodingKeys: String, CodingKey {
+        case requestId
+        case captureId
+        case status
+        case reason
+        case amountCents
+        case categoryId
+        case bookId
+        case merchant
+        case note
+        case occurredAt
+        case dateSource
+        case model
+        case inputMode
+        case transactionType
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        requestId = try container.decode(String.self, forKey: .requestId)
+        captureId = try container.decode(String.self, forKey: .captureId)
+        status = try container.decode(String.self, forKey: .status)
+        reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        amountCents = try container.decodeIfPresent(Int64.self, forKey: .amountCents)
+        categoryId = try container.decodeIfPresent(String.self, forKey: .categoryId)
+        bookId = try container.decode(String.self, forKey: .bookId)
+        merchant = try container.decodeIfPresent(String.self, forKey: .merchant)
+        note = try container.decodeIfPresent(String.self, forKey: .note)
+        occurredAt = try container.decodeIfPresent(String.self, forKey: .occurredAt)
+        dateSource = try container.decodeIfPresent(String.self, forKey: .dateSource)
+        model = try container.decodeIfPresent(String.self, forKey: .model)
+        inputMode = try container.decodeIfPresent(String.self, forKey: .inputMode)
+        transactionType = container.contains(.transactionType)
+            ? try container.decode(ReceiptTransactionType.self, forKey: .transactionType)
+            : .expense
+    }
 }
 
 struct ValidatedReceipt {
     let amountCents: Int64
     let categoryID: String?
     let bookID: String
+    let transactionType: ReceiptTransactionType
     let merchant: String?
     let note: String?
     let occurredAt: Date
@@ -67,17 +115,17 @@ enum ReceiptCaptureModelError: Error, LocalizedError {
         case .invalidResponse, .responseMismatch, .unsupportedStatus:
             return "服务器返回的信息无效，本次未记账。"
         case .unsupportedModel:
-            return "工作台没有使用 DeepSeek Flash 识别付款截图，本次未记账；请检查工作台的识别服务配置。"
+            return "工作台没有使用 DeepSeek Flash 识别截图，本次未记账；请检查工作台的识别服务配置。"
         case .unsupportedInputMode:
             return "工作台没有确认使用截图进行图片识别，本次未记账；请检查工作台的图片识别接口。"
         case .invalidAmount:
-            return "无法确认唯一且有效的付款金额，本次未记账。"
+            return "无法确认唯一且有效的交易金额，本次未记账。"
         case .invalidBook:
             return "服务器返回的账本与当前选择不一致，本次未记账。"
         case .invalidDate:
-            return "无法确认有效的付款日期，本次未记账。"
+            return "无法确认有效的交易日期，本次未记账。"
         case .invalidTextField:
-            return "服务器返回的商户或备注信息无效，本次未记账。"
+            return "服务器返回的交易对象或备注信息无效，本次未记账。"
         }
     }
 }
@@ -92,7 +140,7 @@ enum ReceiptCaptureModel {
     }
 
     static func imageRequestID(pixelCaptureID: String) -> String {
-        var identityData = Data("com.example.personalbudget.receipt-image-request.v1\u{0}".utf8)
+        var identityData = Data("com.example.personalbudget.receipt-image-request.v2\u{0}".utf8)
         identityData.append(Data(pixelCaptureID.utf8))
         return sha256Hex(identityData)
     }
@@ -176,6 +224,7 @@ enum ReceiptCaptureModel {
                 amountCents: amountCents,
                 categoryID: clean(response.categoryId),
                 bookID: expectedBookID,
+                transactionType: response.transactionType,
                 merchant: try clean(response.merchant, maximumLength: 160),
                 note: try clean(response.note, maximumLength: 500),
                 occurredAt: occurredAt
@@ -656,7 +705,7 @@ public final class ReceiptCapture {
             case .saved(let categoryName):
                 let amount = Self.money(receipt.amountCents)
                 let details = [receipt.note ?? receipt.merchant, categoryName, amount].compactMap { $0 }
-                return ReceiptCaptureOutcome(message: "已记账：\(details.joined(separator: " · "))。")
+                return ReceiptCaptureOutcome(message: "已记\(receipt.transactionType.title)：\(details.joined(separator: " · "))。")
             case .duplicate:
                 return ReceiptCaptureOutcome(message: "这张付款截图已记过，没有重复记账。")
             }
@@ -682,7 +731,8 @@ public final class ReceiptCapture {
             imageDataUrl: imageDataURL,
             captureId: captureID,
             bookId: bookID,
-            capturedAt: formatter.string(from: capturedAt)
+            capturedAt: formatter.string(from: capturedAt),
+            supportsIncome: true
         )
 
         var request = URLRequest(url: Self.endpoint)
@@ -781,7 +831,7 @@ public final class ReceiptCapture {
             case .catalogUnavailable:
                 return "钱迹分类目录已变化或不完整，本次未记账。"
             case .categoryMismatch:
-                return "返回的分类不是当前账本的支出分类，本次未记账。"
+                return "本机分类与本次收支方向不一致，本次未记账。"
             case .dateUnavailable:
                 return "付款日期无效，本次未记账。"
             case .contextNotMainQueue:
@@ -816,16 +866,17 @@ public final class ReceiptCapture {
             guard catalog.selectedBookID == receipt.bookID else {
                 throw ReceiptCaptureSaveError.catalogUnavailable
             }
-            let expenseCategories = catalog.categories.filter { $0.bookId == receipt.bookID && $0.type == 0 }
-            let preferred = expenseCategories.first { $0.id == receipt.categoryID }
-            let other = expenseCategories.first {
-                $0.parentId == nil && ($0.name == "其他" || $0.name == "其它")
-            }
-            guard let record = preferred ?? other else {
+            let isIncome = receipt.transactionType.isIncome
+            guard let record = QianjiReceiptCategorySelection.select(
+                from: catalog.categories,
+                bookID: receipt.bookID,
+                categoryID: receipt.categoryID,
+                income: isIncome
+            ) else {
                 throw ReceiptCaptureSaveError.catalogUnavailable
             }
             let category = try catalog.managedCategory(for: record, context: context)
-            guard category.income == false else { throw ReceiptCaptureSaveError.categoryMismatch }
+            guard category.income == isIncome else { throw ReceiptCaptureSaveError.categoryMismatch }
 
             var calendar = Calendar(identifier: .gregorian)
             guard let timeZone = TimeZone(identifier: "Asia/Shanghai") else {
@@ -841,7 +892,7 @@ public final class ReceiptCapture {
             let transaction = Transaction(context: context)
             transaction.id = transactionID
             transaction.category = category
-            transaction.income = false
+            transaction.income = isIncome
             transaction.amount = Double(receipt.amountCents) / 100
             transaction.note = Self.transactionNote(merchant: receipt.merchant, note: receipt.note)
             transaction.date = date
@@ -887,14 +938,18 @@ private enum ReceiptReviewReason {
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         switch oneLine {
-        case "PAYMENT_NOT_CONFIRMED": return "未确认付款成功"
+        case "PAYMENT_NOT_CONFIRMED": return "无法确认该笔交易已经成功"
         case "EXPENSE_NOT_CONFIRMED": return "无法确认这是支出"
-        case "CATEGORY_NOT_CONFIRMED": return "无法确认支出分类"
-        case "CURRENCY_NOT_CONFIRMED": return "无法确认这是人民币付款"
-        case "AMOUNT_NOT_VERIFIABLE": return "无法核实付款金额"
-        case "MERCHANT_NOT_VERIFIABLE": return "无法核实商户"
-        case "NOTE_NOT_VERIFIABLE": return "无法确认消费内容"
-        case "DATE_NOT_VERIFIABLE": return "无法确认付款日期"
+        case "TRANSACTION_TYPE_NOT_CONFIRMED": return "无法确认这是收入还是支出"
+        case "INCOME_NOT_CONFIRMED": return "无法确认这笔收入已到账"
+        case "INCOME_NOT_SUPPORTED": return "当前识别服务暂不支持收入记账"
+        case "SELF_TRANSFER_TRANSACTION": return "这是本人账户间的资金转账"
+        case "CATEGORY_NOT_CONFIRMED": return "无法确认交易分类"
+        case "CURRENCY_NOT_CONFIRMED": return "无法确认这是人民币交易"
+        case "AMOUNT_NOT_VERIFIABLE": return "无法核实交易金额"
+        case "MERCHANT_NOT_VERIFIABLE": return "无法核实交易对象"
+        case "NOTE_NOT_VERIFIABLE": return "无法确认交易内容"
+        case "DATE_NOT_VERIFIABLE": return "无法确认交易日期"
         case "MODEL_RESPONSE_INVALID": return "识别结果无效"
         default: return String(oneLine.prefix(120))
         }

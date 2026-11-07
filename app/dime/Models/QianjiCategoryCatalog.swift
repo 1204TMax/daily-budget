@@ -48,6 +48,10 @@ public struct QianjiCategoryRecord: Codable, Equatable, Identifiable {
         default: return nil
         }
     }
+
+    public var isCatchAll: Bool {
+        parentId == nil && (name == "其他" || name == "其它")
+    }
 }
 
 public struct QianjiCategorySnapshot: Codable, Equatable {
@@ -310,7 +314,9 @@ enum QianjiCategoryUsageOrdering {
     ) -> [QianjiCategoryRecord] {
         records
             .filter {
-                !onlyUsed || usageCounts[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0] > 0
+                !onlyUsed
+                    || usageCounts[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0] > 0
+                    || $0.isCatchAll
             }
             .sorted {
                 let lhs = usageCounts[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0]
@@ -319,6 +325,22 @@ enum QianjiCategoryUsageOrdering {
                 if $0.sourceOrder != $1.sourceOrder { return $0.sourceOrder < $1.sourceOrder }
                 return $0.id < $1.id
             }
+    }
+}
+
+enum QianjiReceiptCategorySelection {
+    static func select(
+        from categories: [QianjiCategoryRecord],
+        bookID: String,
+        categoryID: String?,
+        income: Bool
+    ) -> QianjiCategoryRecord? {
+        let expectedType = income ? 1 : 0
+        let matchingType = categories.filter { $0.bookId == bookID && $0.type == expectedType }
+        if let categoryID, let exact = matchingType.first(where: { $0.id == categoryID }) {
+            return exact
+        }
+        return matchingType.first(where: { $0.isCatchAll })
     }
 }
 
@@ -597,6 +619,7 @@ public final class QianjiCategoryCatalog: ObservableObject {
         guard usageFilteringEnabled else { return snapshot }
         let visible = snapshot.categories.filter {
             usageCountByIdentity[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0] > 0
+                || $0.isCatchAll
         }
         return QianjiCategorySnapshot(
             schemaVersion: snapshot.schemaVersion,
@@ -668,8 +691,11 @@ public extension QianjiCategoryCatalog {
             let categoryRequest = NSFetchRequest<NSManagedObject>(entityName: "Category")
             categoryRequest.sortDescriptors = []
             let localCategories = try context.fetch(categoryRequest)
-            let protectedLocalIDs = Set(mappingByIdentity.compactMap { identity, localID in
-                totals[identity, default: 0] > 0 ? localID : nil
+            let protectedLocalIDs = Set<UUID>(mappingByIdentity.compactMap { identity, localID -> UUID? in
+                guard let record = index.record(bookID: identity.bookID, categoryID: identity.categoryID) else {
+                    return nil
+                }
+                return totals[identity, default: 0] > 0 || record.isCatchAll ? localID : nil
             })
             for object in localCategories {
                 if let localID = object.value(forKey: "id") as? UUID,
@@ -745,7 +771,7 @@ public extension QianjiCategoryCatalog {
                 for record in incomingIndex.allCategories {
                     let identity = QianjiCategoryIdentity(bookID: record.bookId, categoryID: record.id)
                     if refreshHistoryUsage, usageFilteringEnabled,
-                       usageCountByIdentity[identity, default: 0] == 0 {
+                       usageCountByIdentity[identity, default: 0] == 0, !record.isCatchAll {
                         continue
                     }
                     guard let rawType = record.type, rawType == 0 || rawType == 1 else {

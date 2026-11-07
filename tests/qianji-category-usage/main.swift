@@ -7,15 +7,17 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 func category(
     _ id: String,
     book: String = "book-a",
+    name: String? = nil,
     parent: String? = nil,
+    type: Int = 0,
     order: Int
 ) -> QianjiCategoryRecord {
     QianjiCategoryRecord(
         id: id,
         bookId: book,
-        name: id,
+        name: name ?? id,
         parentId: parent,
-        type: 0,
+        type: type,
         sourceOrder: order
     )
 }
@@ -39,6 +41,23 @@ check(totals[otherBookFood] == 1, "same IDs remain scoped to their book")
 
 let ordered = QianjiCategoryUsageOrdering.ordered(categories, usageCounts: totals, onlyUsed: true)
 check(ordered.map(\.id) == ["food", "meal-a", "meal-b", "other-food"], "popular first, stable source order for ties, unused removed")
+
+let fallbacks = [
+    category("used-expense", name: "餐饮", type: 0, order: 5),
+    category("unused-expense", name: "网购", type: 0, order: 0),
+    category("expense-other", name: "其它", type: 0, order: 99),
+    category("used-income", name: "工资", type: 1, order: 3),
+    category("income-other", name: "其他", type: 1, order: 9)
+]
+let fallbackCounts = [
+    QianjiCategoryIdentity(bookID: "book-a", categoryID: "used-expense"): 4,
+    QianjiCategoryIdentity(bookID: "book-a", categoryID: "used-income"): 1
+]
+let fallbackOrdering = QianjiCategoryUsageOrdering.ordered(fallbacks, usageCounts: fallbackCounts, onlyUsed: true)
+check(
+    fallbackOrdering.map(\.id) == ["used-expense", "used-income", "income-other", "expense-other"],
+    "unused catchalls stay available after used categories while other unused categories remain hidden"
+)
 
 let longNumericID = "17040979022167892"
 check(

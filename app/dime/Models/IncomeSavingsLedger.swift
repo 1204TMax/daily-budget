@@ -257,6 +257,31 @@ final class IncomeSavingsLedger: ObservableObject {
             ?? Self.target(for: targetMonth, history: cache.fixedTargetHistory)
     }
 
+    /// Freezes the effective target for a source day that has local income even
+    /// before either Hub product reports. It does not create a product entry.
+    func freezeFixedTargetForLocalIncome(
+        forSourceDay day: String,
+        localIncomeCents: Int64
+    ) throws -> Int64? {
+        guard Self.isValidDay(day), localIncomeCents >= 0 else {
+            throw LedgerError.invalidAmount
+        }
+        guard storageError == nil, let current = cache, fileURL != nil,
+              let target = fixedTargetCents(forSourceDay: day) else {
+            return nil
+        }
+        guard localIncomeCents > 0 else { return target }
+        if let frozen = current.fixedDayTargets?[day] { return frozen }
+
+        var next = current
+        var dayTargets = next.fixedDayTargets ?? [:]
+        dayTargets[day] = target
+        next.fixedDayTargets = dayTargets
+        try persist(next)
+        cache = next
+        return target
+    }
+
     /// Recreates the legacy 50% income-savings opening using only source days before the switch.
     /// This keeps the old gross history while letting the new daily rule own switch day onward.
     func savedCents(beforeSourceDay day: String) -> Int64? {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 private func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -60,19 +61,25 @@ let imageRequestID = ReceiptCaptureModel.imageRequestID(pixelCaptureID: pixelCap
 expect(imageRequestID.count == 64, "The vision request ID must remain a fixed-length hash.")
 expect(imageRequestID != pixelCaptureID, "Vision cache IDs must not collide with legacy OCR pixel IDs.")
 expect(imageRequestID == ReceiptCaptureModel.imageRequestID(pixelCaptureID: pixelCaptureID), "Vision request IDs must be stable for retries.")
+var legacyRequestIdentity = Data("com.example.personalbudget.receipt-image-request.v1\u{0}".utf8)
+legacyRequestIdentity.append(Data(pixelCaptureID.utf8))
+let legacyRequestID = SHA256.hash(data: legacyRequestIdentity).map { String(format: "%02x", $0) }.joined()
+expect(imageRequestID != legacyRequestID, "Image recognition requests must use a new cache namespace.")
 
 let requestPayload = try JSONEncoder().encode(ReceiptRecognizeRequest(
     imageDataUrl: "data:image/jpeg;base64,Zm9v",
     captureId: imageRequestID,
     bookId: "1",
-    capturedAt: "2026-11-05T01:00:00.000Z"
+    capturedAt: "2026-11-05T01:00:00.000Z",
+    supportsIncome: true
 ))
-let requestObject = try JSONSerialization.jsonObject(with: requestPayload) as! [String: String]
-expect(requestObject["imageDataUrl"] == "data:image/jpeg;base64,Zm9v", "The wire request must contain the full image data URL.")
-expect(requestObject["captureId"] == imageRequestID, "The wire request must contain the mode-specific cache ID.")
+let requestObject = try JSONSerialization.jsonObject(with: requestPayload) as! [String: Any]
+expect(requestObject["imageDataUrl"] as? String == "data:image/jpeg;base64,Zm9v", "The wire request must contain the full image data URL.")
+expect(requestObject["captureId"] as? String == imageRequestID, "The wire request must contain the mode-specific cache ID.")
+expect(requestObject["supportsIncome"] as? Bool == true, "The wire request must enable income recognition.")
 expect(requestObject["ocrText"] == nil, "The wire request must not send OCR as the model input.")
 
-let visionJSON = #"{"requestId":"vision-test-1","captureId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"ready","amountCents":1230,"categoryId":"5","bookId":"1","merchant":"星巴克","note":"购买咖啡","occurredAt":"2026-11-04T10:20:00","dateSource":"vision","model":"deepseek-flash","inputMode":"image"}"#
+let visionJSON = #"{"requestId":"vision-test-1","captureId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"ready","amountCents":1230,"categoryId":"5","bookId":"1","merchant":"星巴克","note":"购买咖啡","occurredAt":"2026-11-04T10:20:00","dateSource":"vision","model":"deepseek-flash","inputMode":"image","transactionType":"income"}"#
 let visionResponse = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(visionJSON.utf8))
 let captureDate = ISO8601DateFormatter().date(from: "2026-11-05T01:00:00Z")!
 let visionReceipt = try ReceiptCaptureModel.validateReadyResponse(
@@ -83,6 +90,7 @@ let visionReceipt = try ReceiptCaptureModel.validateReadyResponse(
 )
 expect(visionReceipt.amountCents == 1230, "A vision response must preserve exact integer cents.")
 expect(visionReceipt.note == "购买咖啡", "The semantic purchase description must survive native validation.")
+expect(visionReceipt.transactionType == .income, "A confirmed income direction must survive native validation.")
 
 let noCategoryJSON = visionJSON.replacingOccurrences(of: #""categoryId":"5","#, with: "")
 let noCategoryResponse = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(noCategoryJSON.utf8))
@@ -98,6 +106,7 @@ expect(noCategoryReceipt.categoryID == nil && noCategoryReceipt.amountCents == 1
 
 let legacyOCRJSON = #"{"requestId":"old-ocr-cache","captureId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"ready","amountCents":1230,"categoryId":"5","bookId":"1","merchant":"星巴克","note":"购买咖啡","occurredAt":"2026-11-04T10:20:00","dateSource":"ocr","model":"deepseek-flash"}"#
 let legacyOCRResponse = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(legacyOCRJSON.utf8))
+expect(legacyOCRResponse.transactionType == .expense, "A cached response without a direction must remain an expense.")
 do {
     _ = try ReceiptCaptureModel.validateReadyResponse(
         legacyOCRResponse,
@@ -111,5 +120,12 @@ do {
 } catch {
     fatalError("A stale OCR response must fail with the image-mode validation error.")
 }
+
+let invalidDirectionJSON = visionJSON.replacingOccurrences(of: #""transactionType":"income""#, with: #""transactionType":"transfer""#)
+expect((try? JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(invalidDirectionJSON.utf8))) == nil,
+       "An unsupported transaction direction must be rejected.")
+let nullDirectionJSON = visionJSON.replacingOccurrences(of: #""transactionType":"income""#, with: #""transactionType":null"#)
+expect((try? JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(nullDirectionJSON.utf8))) == nil,
+       "An explicit null transaction direction must be rejected rather than guessed.")
 
 print("Receipt capture model fixtures passed.")

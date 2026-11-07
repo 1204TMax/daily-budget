@@ -25,11 +25,7 @@ struct DailyAllowanceView: View {
     private var budgetSourceDay: String { dayKey(daysAgo: 2) }
 
     private var displayedIncome: HubIncomeDaySnapshot {
-        let latest = hubClient.daySnapshot(for: yesterday)
-        if latest.hasPublishedIncome || DailyBudgetStore.calendar.component(.hour, from: now) >= 20 {
-            return latest
-        }
-        return hubClient.daySnapshot(for: budgetSourceDay)
+        hubClient.daySnapshot(for: budgetSourceDay)
     }
 
     private func dayKey(daysAgo: Int) -> String {
@@ -39,7 +35,11 @@ struct DailyAllowanceView: View {
     }
 
     private var incomeText: String {
-        displayedIncome.totalCents.map { BudgetHomeStyle.amount($0) } ?? "金额不可用"
+        guard let productIncome = displayedIncome.totalCents else { return "金额不可用" }
+        let (total, overflow) = productIncome.addingReportingOverflow(
+            budgetStore.recordedIncomeCents(forSourceDay: displayedIncome.day)
+        )
+        return overflow ? "金额不可用" : BudgetHomeStyle.amount(total)
     }
 
     var body: some View {
@@ -90,7 +90,7 @@ struct DailyAllowanceView: View {
         .alert("今日额度怎么算", isPresented: $showCalculation) {
             Button("明白了", role: .cancel) {}
         } message: {
-            Text("先用昨晚已发布的收益计算，缺的收入补上后重算。50%存款，10%预留备用，再预留下月固定开销，余下是今天的生活费。收入不够当天固定预留时，全部用于生活。每日生活费结余带正负号计入累计。")
+            Text("用本期应用收益加账本收入计算，缺的应用收益补上后重算。50%存款，10%预留备用，再预留下月固定开销，余下是今天的生活费。收入不够当天固定预留时，全部用于生活。每日生活费结余带正负号计入累计。")
         }
         .task(id: budgetSourceDay) { await hubClient.refresh(day: budgetSourceDay) }
         .refreshable {

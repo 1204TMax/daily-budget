@@ -1,14 +1,26 @@
 import SwiftUI
 
+@MainActor
 struct IncomeBreakdownView: View {
     let day: String
     let usedForToday: Bool
 
     @EnvironmentObject var client: HubIncomeClient
+    @ObservedObject private var budgetStore = DailyBudgetStore.shared
     @Environment(\.dismiss) private var dismiss
 
     private var snapshot: HubIncomeDaySnapshot {
         client.daySnapshot(for: day)
+    }
+
+    private var recordedIncomeCents: Int64 {
+        budgetStore.recordedIncomeCents(forSourceDay: day)
+    }
+
+    private var totalCents: Int64? {
+        guard let productIncome = snapshot.totalCents else { return nil }
+        let (total, overflow) = productIncome.addingReportingOverflow(recordedIncomeCents)
+        return overflow ? nil : total
     }
 
     var body: some View {
@@ -43,7 +55,21 @@ struct IncomeBreakdownView: View {
                     }
                     .background(Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                    if let totalCents = snapshot.totalCents {
+                    if recordedIncomeCents > 0 {
+                        HStack {
+                            Text("账本收入")
+                                .font(.system(.body, design: .rounded).weight(.semibold))
+                            Spacer(minLength: 8)
+                            Text(moneyText(cents: recordedIncomeCents))
+                                .font(.system(.body, design: .rounded).weight(.semibold))
+                                .monospacedDigit()
+                        }
+                        .foregroundColor(Color.PrimaryText)
+                        .padding(16)
+                        .background(Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+
+                    if let totalCents {
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("当日合计")

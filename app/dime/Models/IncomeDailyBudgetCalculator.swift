@@ -4,13 +4,33 @@ import Foundation
 public struct IncomeDailyIncomeSnapshot: Equatable {
     public let coWorkCents: Int64?
     public let duoCents: Int64?
+    public let recordedIncomeCents: Int64
 
-    public init(coWorkCents: Int64? = nil, duoCents: Int64? = nil) {
+    public init(
+        coWorkCents: Int64? = nil,
+        duoCents: Int64? = nil,
+        recordedIncomeCents: Int64 = 0
+    ) {
         self.coWorkCents = coWorkCents
         self.duoCents = duoCents
+        self.recordedIncomeCents = recordedIncomeCents
     }
 
     var isComplete: Bool { coWorkCents != nil && duoCents != nil }
+}
+
+/// A native income transaction dated on a budget day. Imported projections are
+/// passed with `isNativeTransaction == false` and do not enter the local total.
+public struct IncomeDailyRecordedIncomeEvent: Equatable {
+    public let budgetDay: String
+    public let amountCents: Int64
+    public let isNativeTransaction: Bool
+
+    public init(budgetDay: String, amountCents: Int64, isNativeTransaction: Bool = true) {
+        self.budgetDay = budgetDay
+        self.amountCents = amountCents
+        self.isNativeTransaction = isNativeTransaction
+    }
 }
 
 public enum IncomeDailyBudgetStatus: Equatable {
@@ -103,6 +123,7 @@ public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
     case missingBudgetDay(String)
     case sourceDayMismatch(budgetDay: String, supplied: String, expected: String)
     case negativeOpeningBuffer(Int64)
+    case negativeRecordedIncome(day: String, cents: Int64)
     case negativeEligibleExpense(day: String, cents: Int64)
     case negativeFixedTarget(day: String, cents: Int64)
     case invalidCalendarMonth(String)
@@ -124,6 +145,8 @@ public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
             return "Budget day \(budgetDay) must use source day \(expected), not \(supplied)."
         case .negativeOpeningBuffer(let cents):
             return "Opening buffer must be non-negative; received \(cents) cents."
+        case .negativeRecordedIncome(let day, let cents):
+            return "Recorded income for \(day) must be non-negative; received \(cents) cents."
         case .negativeEligibleExpense(let day, let cents):
             return "Eligible expense for \(day) must be non-negative; received \(cents) cents."
         case .negativeFixedTarget(let day, let cents):
@@ -141,6 +164,50 @@ public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
 /// intervening day is the evening settlement day. Callers should pass every day
 /// in the range, including days without a published report.
 public enum IncomeDailyBudgetCalculator {
+    /// Aggregates native income by its own budget date, then assigns that amount
+    /// to the same budget day's actual Hub source period (two Beijing days earlier).
+    /// Rebuilding this map from current transactions makes edits and deletions idempotent.
+    public static func recordedIncomeBySourceDay(
+        events: [IncomeDailyRecordedIncomeEvent],
+        fromBudgetDay: String,
+        throughBudgetDay: String,
+        calendar: Calendar
+    ) throws -> [String: Int64] {
+        guard let firstDate = date(for: fromBudgetDay, calendar: calendar) else {
+            throw IncomeDailyBudgetCalculatorError.invalidDay(fromBudgetDay)
+        }
+        guard let lastDate = date(for: throughBudgetDay, calendar: calendar) else {
+            throw IncomeDailyBudgetCalculatorError.invalidDay(throughBudgetDay)
+        }
+        guard firstDate <= lastDate else {
+            throw IncomeDailyBudgetCalculatorError.invalidDateRange
+        }
+
+        var totals: [String: Int64] = [:]
+        for event in events where event.isNativeTransaction {
+            guard let budgetDate = date(for: event.budgetDay, calendar: calendar) else {
+                throw IncomeDailyBudgetCalculatorError.invalidDay(event.budgetDay)
+            }
+            guard event.amountCents >= 0 else {
+                throw IncomeDailyBudgetCalculatorError.negativeRecordedIncome(
+                    day: event.budgetDay,
+                    cents: event.amountCents
+                )
+            }
+            guard budgetDate >= firstDate, budgetDate <= lastDate else { continue }
+            guard let sourceDate = calendar.date(byAdding: .day, value: -2, to: budgetDate) else {
+                throw IncomeDailyBudgetCalculatorError.invalidDateRange
+            }
+            let sourceDay = dayKey(sourceDate, calendar: calendar)
+            totals[sourceDay] = try checkedAdd(
+                totals[sourceDay, default: 0],
+                event.amountCents,
+                operation: "adding local income for a source day"
+            )
+        }
+        return totals
+    }
+
     public static func calculate(
         inputs: [IncomeDailyBudgetInput],
         switchBudgetDay: String,
@@ -203,6 +270,12 @@ public enum IncomeDailyBudgetCalculator {
             guard input.monthlyFixedTargetCents >= 0 else {
                 throw IncomeDailyBudgetCalculatorError.negativeFixedTarget(day: input.sourceDay, cents: input.monthlyFixedTargetCents)
             }
+            guard input.income.recordedIncomeCents >= 0 else {
+                throw IncomeDailyBudgetCalculatorError.negativeRecordedIncome(
+                    day: input.budgetDay,
+                    cents: input.income.recordedIncomeCents
+                )
+            }
             guard inputByDay[input.budgetDay] == nil else {
                 throw IncomeDailyBudgetCalculatorError.duplicateBudgetDay(input.budgetDay)
             }
@@ -249,10 +322,15 @@ public enum IncomeDailyBudgetCalculator {
             )
             let bufferThroughYesterday = bufferBalance
 
-            let grossIncome = try checkedAdd(
+            let appIncome = try checkedAdd(
                 input.income.coWorkCents ?? 0,
                 input.income.duoCents ?? 0,
                 operation: "adding the available app incomes"
+            )
+            let grossIncome = try checkedAdd(
+                appIncome,
+                input.income.recordedIncomeCents,
+                operation: "adding local recorded income"
             )
             let allocatableIncome = max(0, grossIncome)
             let deposit: Int64

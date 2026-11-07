@@ -11,6 +11,7 @@ final class DailyBudgetStore: ObservableObject {
     /// Legacy monthly allowance history. The home UI uses `incomeResult` after the switch.
     @Published private(set) var result: DailySavingsResult?
     @Published private(set) var incomeResult: IncomeDailyBudgetResult?
+    @Published private(set) var recordedIncomeBySourceDay: [String: Int64] = [:]
     @Published private(set) var error: String?
     @Published private(set) var startDay: String?
     @Published private(set) var todaySpentCents: Int64 = 0
@@ -45,6 +46,11 @@ final class DailyBudgetStore: ObservableObject {
     var todayRemainingCents: Int64? { incomeResult?.today.todayRemainingCents }
     var todayDepositCents: Int64? { incomeResult?.today.depositCents }
     var todaySavedCents: Int64? { incomeResult?.todaySavedLivingCents }
+
+    /// Local manual and screenshot income assigned to the Hub source day used by a budget day.
+    func recordedIncomeCents(forSourceDay day: String) -> Int64 {
+        recordedIncomeBySourceDay[day] ?? 0
+    }
 
     private init() {}
 
@@ -125,18 +131,36 @@ final class DailyBudgetStore: ObservableObject {
             let openingDeposit = IncomeSavingsLedger.shared.savedCents(beforeSourceDay: switchSourceDay)
 
             let expenses = try Self.expenseTotals(in: budgetEvents, excludedNames: exclusions)
+            let recordedIncomeBySourceDay = try Self.recordedIncomeTotals(
+                in: budgetEvents,
+                fromBudgetDay: switchDay,
+                throughBudgetDay: today
+            )
             todaySpentCents = expenses[today] ?? 0
 
             var inputs: [IncomeDailyBudgetInput] = []
             for budgetDay in try Self.days(from: switchDay, through: today) {
                 let sourceDay = try Self.sourceDay(forBudgetDay: budgetDay)
                 let source = IncomeSavingsLedger.shared.sourceDayData(for: sourceDay)
-                let target = IncomeSavingsLedger.shared.fixedTargetCents(forSourceDay: sourceDay)
+                let recordedIncomeCents = recordedIncomeBySourceDay[sourceDay] ?? 0
+                let target: Int64?
+                if recordedIncomeCents > 0 {
+                    target = try IncomeSavingsLedger.shared.freezeFixedTargetForLocalIncome(
+                        forSourceDay: sourceDay,
+                        localIncomeCents: recordedIncomeCents
+                    )
+                } else {
+                    target = IncomeSavingsLedger.shared.fixedTargetCents(forSourceDay: sourceDay)
+                }
                 guard let target else { throw StoreError.incomeStorageUnavailable }
                 inputs.append(IncomeDailyBudgetInput(
                     budgetDay: budgetDay,
                     sourceDay: sourceDay,
-                    income: .init(coWorkCents: source.coWorkCents, duoCents: source.duoCents),
+                    income: .init(
+                        coWorkCents: source.coWorkCents,
+                        duoCents: source.duoCents,
+                        recordedIncomeCents: recordedIncomeCents
+                    ),
                     eligibleExpenseCents: expenses[budgetDay] ?? 0,
                     monthlyFixedTargetCents: target
                 ))
@@ -152,6 +176,7 @@ final class DailyBudgetStore: ObservableObject {
             )
 
             result = legacyAtSwitch
+            self.recordedIncomeBySourceDay = recordedIncomeBySourceDay
             incomeResult = calculated
             totalDepositCents = Self.totalDeposits(opening: openingDeposit, days: calculated.days)
             totalSavedCents = calculated.savedLivingThroughTodayCents
@@ -288,7 +313,8 @@ final class DailyBudgetStore: ObservableObject {
             category: String,
             amount: Double,
             income: Bool,
-            budgetExcluded: Bool = false
+            budgetExcluded: Bool = false,
+            isNativeTransaction: Bool = false
         ) throws -> BudgetEvent {
             guard amount.isFinite, amount >= 0,
                   let cents = Int64(exactly: (amount * 100).rounded()) else {
@@ -299,20 +325,22 @@ final class DailyBudgetStore: ObservableObject {
                 category: category,
                 amountCents: cents,
                 income: income,
-                budgetExcluded: budgetExcluded
+                budgetExcluded: budgetExcluded,
+                isNativeTransaction: isNativeTransaction
             )
         }
 
         var values: [BudgetEvent] = []
         for transaction in transactions where transaction.value(forKey: "qianjiSourceKey") == nil {
             let categoryRecord = transaction.category.flatMap { catalog.record(for: $0) }
-            if let primary, let categoryRecord, categoryRecord.bookId != primary { continue }
+            if !transaction.income, let primary, let categoryRecord, categoryRecord.bookId != primary { continue }
             guard let date = transaction.date else { throw DailySavingsError.invalidAmount }
             values.append(try makeEvent(
                 date: date,
                 category: transaction.category?.name ?? "未分类",
                 amount: transaction.amount,
-                income: transaction.income
+                income: transaction.income,
+                isNativeTransaction: true
             ))
         }
 
@@ -337,7 +365,8 @@ final class DailyBudgetStore: ObservableObject {
                 category: source["categoryName"] as? String ?? "未分类",
                 amountCents: amount,
                 income: false,
-                budgetExcluded: (source["budgetExcluded"] as? NSNumber)?.boolValue == true
+                budgetExcluded: (source["budgetExcluded"] as? NSNumber)?.boolValue == true,
+                isNativeTransaction: false
             ))
         }
         return values
@@ -354,6 +383,27 @@ final class DailyBudgetStore: ObservableObject {
             try add(event.amountCents, to: &totals[day, default: 0])
         }
         return totals
+    }
+
+    private static func recordedIncomeTotals(
+        in events: [BudgetEvent],
+        fromBudgetDay: String,
+        throughBudgetDay: String
+    ) throws -> [String: Int64] {
+        let incomeEvents = events.compactMap { event -> IncomeDailyRecordedIncomeEvent? in
+            guard event.income else { return nil }
+            return IncomeDailyRecordedIncomeEvent(
+                budgetDay: DailySavingsCalculator.dayKey(event.date, calendar: Self.calendar),
+                amountCents: event.amountCents,
+                isNativeTransaction: event.isNativeTransaction
+            )
+        }
+        return try IncomeDailyBudgetCalculator.recordedIncomeBySourceDay(
+            events: incomeEvents,
+            fromBudgetDay: fromBudgetDay,
+            throughBudgetDay: throughBudgetDay,
+            calendar: Self.calendar
+        )
     }
 
     private static func totalDeposits(
@@ -478,6 +528,7 @@ final class DailyBudgetStore: ObservableObject {
         let amountCents: Int64
         let income: Bool
         let budgetExcluded: Bool
+        let isNativeTransaction: Bool
 
         var legacyEvent: DailyAllowanceEvent {
             DailyAllowanceEvent(

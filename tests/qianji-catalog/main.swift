@@ -59,6 +59,36 @@ check(category("x", type: 0).income == false, "type 0 maps to expense")
 check(category("y", type: 1).income == true, "type 1 maps to income")
 check(category("z", type: nil).income == nil, "unknown type is not guessed")
 
+let receiptCategories = [
+    category("food", book: "book-a", name: "餐饮", type: 0, order: 1),
+    category("expense-other", book: "book-a", name: "其它", type: 0, order: 8),
+    category("salary", book: "book-a", name: "工资", type: 1, order: 2),
+    category("income-other", book: "book-a", name: "其他", type: 1, order: 9),
+    category("book-b-other", book: "book-b", name: "其他", type: 1, order: 1)
+]
+check(
+    QianjiReceiptCategorySelection.select(from: receiptCategories, bookID: "book-a", categoryID: "salary", income: true)?.id == "salary",
+    "a matching income category is preferred"
+)
+check(
+    QianjiReceiptCategorySelection.select(from: receiptCategories, bookID: "book-a", categoryID: "salary", income: false)?.id == "expense-other",
+    "a wrong-direction category ID falls back to the expense catchall"
+)
+check(
+    QianjiReceiptCategorySelection.select(from: receiptCategories, bookID: "book-a", categoryID: "food", income: true)?.id == "income-other",
+    "a wrong-direction expense category is never selected for income"
+)
+check(
+    QianjiReceiptCategorySelection.select(from: receiptCategories, bookID: "book-a", categoryID: nil, income: true)?.id == "income-other",
+    "an unknown income category falls back to the income catchall"
+)
+check(
+    QianjiReceiptCategorySelection.select(from: receiptCategories, bookID: "missing-book", categoryID: nil, income: true) == nil,
+    "receipt fallback never crosses book boundaries"
+)
+check(!category("child-other", name: "其它", parent: "parent", type: 1).isCatchAll,
+      "a nested category is not treated as the book catchall")
+
 let preferredBook = QianjiCategorySnapshot(
     complete: true,
     books: [

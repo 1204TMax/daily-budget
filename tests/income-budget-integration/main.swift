@@ -58,10 +58,22 @@ private func runIncomeBudgetLedgerAccessors() throws {
     precondition(ledger.fixedFundedCents(beforeSourceDay: "2026-11-04", budgetMonth: "2026-11") == 0,
         "the new source day before the original legacy range is not added to its opening")
 
+    precondition(ledger.sourceDayData(for: "2026-11-05") == IncomeSavingsSourceDay(coWorkCents: nil, duoCents: nil),
+        "a local income period has no synthetic Hub report")
+    let localIncomeTarget = try ledger.freezeFixedTargetForLocalIncome(
+        forSourceDay: "2026-11-05",
+        localIncomeCents: 10_000
+    )
+    precondition(localIncomeTarget == 425_000, "a source period with local income freezes the effective current target")
+    precondition(ledger.sourceDayData(for: "2026-11-05") == IncomeSavingsSourceDay(coWorkCents: nil, duoCents: nil),
+        "freezing a local income target does not create fake product entries")
+
     precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-03") == 425_000)
     try ledger.setFixedFundingTarget(cents: 500_000, now: beijingDay("2026-11-05"))
     precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-03") == 425_000,
         "an existing source day keeps its frozen target")
+    precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-05") == 425_000,
+        "a local income source day keeps its frozen target after the monthly target changes")
     precondition(ledger.record(report: income(.cowork, "2026-11-04", "25.00"), now: beijingDay("2026-11-06")))
     precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-04") == 500_000,
         "the next new source day freezes the edited target once it is settled")
@@ -75,6 +87,14 @@ private func runIncomeBudgetLedgerAccessors() throws {
         "backfill replaces the app's entry for the original day without doubling it")
 
     try ledger.setFixedFundingTarget(cents: 700_000, now: beijingDay("2026-12-01"))
+    let crossMonthLocalTarget = try ledger.freezeFixedTargetForLocalIncome(
+        forSourceDay: "2026-11-29",
+        localIncomeCents: 12_000
+    )
+    precondition(crossMonthLocalTarget == 700_000,
+        "a local income source day uses the target for its budget month across B-2")
+    precondition(ledger.sourceDayData(for: "2026-11-29") == IncomeSavingsSourceDay(coWorkCents: nil, duoCents: nil),
+        "cross-month local income stays separate from Hub product entries")
     precondition(ledger.record(report: income(.cowork, "2026-11-29", "10.00"), now: beijingDay("2026-12-01")))
     precondition(ledger.fixedTargetCents(forSourceDay: "2026-11-29") == 700_000,
         "source plus two days crosses into and freezes the next budget month's target")

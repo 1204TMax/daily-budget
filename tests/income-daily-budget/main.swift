@@ -17,6 +17,7 @@ private func check(_ condition: @autoclosure () -> Bool, _ message: String) thro
 private func input(
     _ budgetDay: String,
     income: IncomeDailyIncomeSnapshot = .init(coWorkCents: 0, duoCents: 0),
+    recordedIncomeCents: Int64? = nil,
     expenses: Int64 = 0,
     fixedTarget: Int64 = 425_000,
     sourceDay: String? = nil
@@ -25,7 +26,11 @@ private func input(
     return IncomeDailyBudgetInput(
         budgetDay: budgetDay,
         sourceDay: source,
-        income: income,
+        income: .init(
+            coWorkCents: income.coWorkCents,
+            duoCents: income.duoCents,
+            recordedIncomeCents: recordedIncomeCents ?? income.recordedIncomeCents
+        ),
         eligibleExpenseCents: expenses,
         monthlyFixedTargetCents: fixedTarget
     )
@@ -107,8 +112,10 @@ do {
     try testPartialIncomeAndMonthlyFunding()
     try testBackfillAndRepeatedReplay()
     try testMonthBoundaryAndSourceDayMapping()
+    try testRecordedIncomeAggregationAndSourceMapping()
+    try testRecordedIncomeReplaysWithHubReports()
     try testInvalidOrMissingInput()
-    print("PASS: 10 income daily budget scenarios")
+    print("PASS: 12 income daily budget scenarios")
 } catch {
     fatalError("Income daily budget test failed: \(error)")
 }
@@ -352,6 +359,120 @@ private func testMonthBoundaryAndSourceDayMapping() throws {
     try check(result.days[1].bufferThroughYesterdayCents == result.days[0].bufferAtDayCloseCents, "buffer crosses month boundaries without resetting")
 }
 
+private func testRecordedIncomeAggregationAndSourceMapping() throws {
+    func event(_ day: String, _ cents: Int64, native: Bool = true) -> IncomeDailyRecordedIncomeEvent {
+        IncomeDailyRecordedIncomeEvent(
+            budgetDay: day,
+            amountCents: cents,
+            isNativeTransaction: native
+        )
+    }
+
+    let initialEvents = [
+        event("2026-11-06", 7_000), // Before the current income split starts.
+        event("2026-11-07", 5_000),
+        event("2026-11-07", 3_000),
+        event("2026-11-07", 1_000_000, native: false), // Imported projection.
+        event("2026-12-01", 12_000)
+    ]
+    func aggregate(_ events: [IncomeDailyRecordedIncomeEvent]) throws -> [String: Int64] {
+        try IncomeDailyBudgetCalculator.recordedIncomeBySourceDay(
+            events: events,
+            fromBudgetDay: "2026-11-07",
+            throughBudgetDay: "2026-12-01",
+            calendar: calendar
+        )
+    }
+
+    let initial = try aggregate(initialEvents)
+    try check(initial["2026-11-05"] == 8_000, "native income dated November 7 maps to its November 5 Hub source period")
+    try check(initial["2026-11-29"] == 12_000, "December 1 local income maps across the month boundary to November 29")
+    try check(initial.count == 2, "pre-switch and imported income are excluded from local income totals")
+    let repeated = try aggregate(initialEvents)
+    try check(repeated == initial, "re-reading the same local bills is idempotent")
+
+    let edited = try aggregate([
+        event("2026-11-06", 7_000),
+        event("2026-11-07", 6_000),
+        event("2026-11-07", 3_000),
+        event("2026-12-01", 12_000)
+    ])
+    try check(edited["2026-11-05"] == 9_000, "editing a local bill replaces its amount on replay")
+
+    let deleted = try aggregate([
+        event("2026-11-06", 7_000),
+        event("2026-11-07", 5_000),
+        event("2026-12-01", 12_000)
+    ])
+    try check(deleted["2026-11-05"] == 5_000, "deleting a local bill removes its contribution on replay")
+
+    let redated = try aggregate([
+        event("2026-11-08", 5_000),
+        event("2026-12-01", 12_000)
+    ])
+    try check(redated["2026-11-05"] == nil && redated["2026-11-06"] == 5_000,
+        "changing a local bill's date moves it to the new source period")
+}
+
+private func testRecordedIncomeReplaysWithHubReports() throws {
+    let first = input("2026-11-05", income: .init())
+    let second = input("2026-11-06", income: .init())
+    let localOnlyInput = input(
+        "2026-11-07",
+        income: .init(),
+        recordedIncomeCents: 30_000,
+        expenses: 500
+    )
+    let localOnly = try calculate(
+        [first, second, localOnlyInput],
+        switchDay: "2026-11-05",
+        through: "2026-11-07"
+    )
+    try check(localOnly.today.sourceDay == "2026-11-05", "November 7 budget uses the November 5 source period")
+    try check(localOnly.today.incomeStatus == .pending, "local income does not pretend missing Hub reports arrived")
+    try check(localOnly.today.grossIncomeCents == 30_000, "local income remains available when all Hub apps are missing")
+    try check(localOnly.today.depositCents == 15_000 && localOnly.today.activeReserveCents == 3_000,
+        "local income participates in deposit and active reserve splits")
+    try check(localOnly.today.fixedReserveCents == 10_167 && localOnly.today.livingBudgetCents == 1_833,
+        "local income participates in fixed and living allocations")
+    try check(localOnly.today.todayRemainingCents == 1_333 && localOnly.savedLivingThroughTodayCents == 1_333,
+        "local income updates today's living balance and cumulative savings")
+
+    let partialReport = input(
+        "2026-11-07",
+        income: .init(coWorkCents: 2_500),
+        recordedIncomeCents: 30_000,
+        expenses: 500
+    )
+    let revisedProduct = input(
+        "2026-11-07",
+        income: .init(coWorkCents: 4_000, duoCents: 500),
+        recordedIncomeCents: 30_000,
+        expenses: 500
+    )
+    let revised = try calculate(
+        [first, second, revisedProduct],
+        switchDay: "2026-11-05",
+        through: "2026-11-07"
+    )
+    let repeated = try calculate(
+        [first, second, revisedProduct],
+        switchDay: "2026-11-05",
+        through: "2026-11-07"
+    )
+    try check(partialReport.income.recordedIncomeCents == 30_000,
+        "a later partial Hub report keeps the local income as a separate amount")
+    try check(revised == repeated, "replaying a corrected product report does not add local income again")
+    try check(revised.today.incomeStatus == .ready && revised.today.grossIncomeCents == 34_500,
+        "a revised Hub product replaces its earlier value while local income is added once")
+    try check(revised.today.depositCents == 17_250 && revised.today.activeReserveCents == 3_450,
+        "corrected source income recalculates deposit and reserve")
+    try check(revised.today.fixedReserveCents == 10_167 && revised.today.livingBudgetCents == 3_633,
+        "corrected source income recalculates fixed and living allocations")
+    try check(revised.today.todayRemainingCents == 3_133 && revised.savedLivingThroughTodayCents == 3_133,
+        "corrected source income replays today's and cumulative savings")
+}
+
 private func testInvalidOrMissingInput() throws {
     expectThrows({
         _ = try calculate([
@@ -371,4 +492,10 @@ private func testInvalidOrMissingInput() throws {
             input("2026-11-05", income: .init(coWorkCents: 1_000, duoCents: 0), expenses: -1)
         ])
     }, "eligible expense cannot be negative")
+
+    expectThrows({
+        _ = try calculate([
+            input("2026-11-05", income: .init(), recordedIncomeCents: -1)
+        ])
+    }, "recorded income cannot be negative")
 }
