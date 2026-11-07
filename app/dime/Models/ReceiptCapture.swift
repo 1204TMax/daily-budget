@@ -135,6 +135,33 @@ enum ReceiptCaptureModel {
     private static let paymentLabelOnlyPattern = #"(?:商户订单编号|商户订单号|商户单号|商家单号|交易单号|支付订单号|支付单号|订单编号|订单号|交易流水号|支付流水号|流水号|merchant\s+order\s*(?:id|number|no\.?)|transaction\s*(?:id|number|no\.?)|payment\s*(?:id|number|no\.?)|order\s*(?:id|number|no\.?)|transaction\s+reference)\s*[:：#]?\s*$"#
     private static let followingLineReferencePattern = #"^\s*[:：#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{11,})\s*$"#
 
+    static func connectionFailureMetadata(for error: URLError, at date: Date) -> [String: String] {
+        let knownDomains = [NSURLErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, "kCFErrorDomainCFNetwork"]
+        let rawURLString = (error as NSError).userInfo[NSURLErrorFailingURLStringErrorKey] as? String
+        let url = error.failingURL ?? rawURLString.flatMap { URL(string: $0) }
+        let matchesHub = url?.scheme == "https" && url?.host?.lowercased() == "hub.example.com"
+        let scheme = url?.scheme ?? "missing"
+        var metadata = [
+            "timestamp": ISO8601DateFormatter().string(from: date),
+            "stage": "url_session",
+            "errorDomain": NSURLErrorDomain,
+            "errorCode": String(error.code.rawValue),
+            "endpoint": "https://hub.example.com/api/mobile/recognize",
+            "failingURLPresent": String(url != nil),
+            "failingURLStringPresent": String(rawURLString != nil),
+            "failingScheme": ["https", "http", "data", "file", "missing"].contains(scheme) ? scheme : "other",
+            "failingOriginMatchesHub": String(matchesHub),
+            "failingPathMatchesEndpoint": String(matchesHub && url?.path == "/api/mobile/recognize"),
+            "failingURLHasQuery": String(url?.query != nil),
+            "failingURLHasCredentials": String(url?.user != nil || url?.password != nil),
+        ]
+        if let underlying = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError {
+            metadata["underlyingDomain"] = knownDomains.contains(underlying.domain) ? underlying.domain : "other"
+            metadata["underlyingCode"] = String(underlying.code)
+        }
+        return metadata
+    }
+
     static func captureID(normalizedPixels: Data) -> String {
         sha256Hex(normalizedPixels)
     }
@@ -672,6 +699,9 @@ public final class ReceiptCapture {
         } catch ReceiptServiceError.invalidResponse {
             return ReceiptCaptureOutcome(message: "工作台返回的识别结果无法读取，本次未记账。")
         } catch let error as URLError {
+            if error.code == .badURL {
+                return ReceiptCaptureOutcome(message: "工作台请求地址解析失败（-1000），本次未记账。")
+            }
             if error.code == .cancelled || Task.isCancelled {
                 return ReceiptCaptureOutcome(message: "截图识别已取消，本次未记账。")
             }
@@ -776,6 +806,7 @@ public final class ReceiptCapture {
         do {
             (data, response) = try await session.data(for: request)
         } catch let error as URLError {
+            if error.code != .cancelled { recordConnectionFailure(error) }
             switch error.code {
             case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
                 throw ReceiptServiceError.networkUnavailable
@@ -817,6 +848,23 @@ public final class ReceiptCapture {
             return try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: data)
         } catch {
             throw ReceiptServiceError.invalidResponse
+        }
+    }
+
+    private func recordConnectionFailure(_ error: URLError) {
+        var metadata = ReceiptCaptureModel.connectionFailureMetadata(for: error, at: Date())
+        metadata["appVersion"] = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        metadata["appBuild"] = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        do {
+            let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let data = try JSONEncoder().encode(metadata)
+            var fileURL = directory.appendingPathComponent("ReceiptConnectionFailure.json")
+            try data.write(to: fileURL, options: .atomic)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try fileURL.setResourceValues(values)
+        } catch {
+            NSLog("receipt_connection_diagnostic_write_failed")
         }
     }
 

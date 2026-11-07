@@ -165,4 +165,25 @@ let refundWithoutReference = ReceiptCaptureModel.deduplicationKey(
 expect(refundWithoutReference.identifier == String(repeating: "2", count: 64),
        "A refund without its own ID must use pixels rather than the original payment reference.")
 
+let connectionError = URLError(.badURL, userInfo: [
+    NSURLErrorFailingURLErrorKey: URL(string: "https://user:private-value@example.invalid/private-path?token=private-value")!,
+    NSUnderlyingErrorKey: NSError(domain: "private-value", code: 42),
+])
+let metadata = ReceiptCaptureModel.connectionFailureMetadata(for: connectionError, at: captureDate)
+let metadataJSON = String(data: try JSONEncoder().encode(metadata), encoding: .utf8)!
+expect(metadata["errorCode"] == "-1000", "Connection diagnostics preserve the real error code.")
+expect(metadata["failingOriginMatchesHub"] == "false", "Diagnostics distinguish an unexpected failing origin.")
+expect(metadata["underlyingDomain"] == "other", "Unknown error domains are not logged verbatim.")
+expect(!metadataJSON.contains("private-value") && !metadataJSON.contains("private-path") && !metadataJSON.contains("example.invalid"),
+       "Diagnostics must omit URL credentials, query, path, and unrelated hostnames.")
+let stringOnlyError = URLError(.badURL, userInfo: [NSURLErrorFailingURLStringErrorKey: "https://example.invalid/hidden?token=private-value"])
+let stringMetadata = ReceiptCaptureModel.connectionFailureMetadata(for: stringOnlyError, at: captureDate)
+expect(stringMetadata["failingURLStringPresent"] == "true" && stringMetadata["failingScheme"] == "https",
+       "String-only failure URLs are classified without persisting their contents.")
+expect(!String(describing: stringMetadata).contains("private-value"), "String URL contents must remain private.")
+let imageURLError = URLError(.badURL, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: "data:image/png;base64,cHJpdmF0ZS1pbWFnZQ==")!])
+let imageMetadata = ReceiptCaptureModel.connectionFailureMetadata(for: imageURLError, at: captureDate)
+expect(imageMetadata["failingScheme"] == "data" && !String(describing: imageMetadata).contains("cHJpdmF0ZS"),
+       "Even a data URL error must not persist image bytes.")
+
 print("Receipt capture model fixtures passed.")
