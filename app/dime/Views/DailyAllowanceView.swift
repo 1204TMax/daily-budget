@@ -87,10 +87,8 @@ struct DailyAllowanceView: View {
                 usedForToday: displayedIncome.day == budgetSourceDay
             ).environmentObject(hubClient)
         }
-        .alert("今日额度怎么算", isPresented: $showCalculation) {
-            Button("明白了", role: .cancel) {}
-        } message: {
-            Text("用本期应用收益加账本收入计算，缺的应用收益补上后重算。50%存款，然后足额预留下月固定开销，余下是今天的生活费，收入不够时生活额度可以为负。每日生活费结余带正负号计入累计，负数跨天累加，转正后继续累加。")
+        .sheet(isPresented: $showCalculation) {
+            BudgetCalculationSheet(sourceDay: budgetSourceDay)
         }
         .task(id: budgetSourceDay) { await hubClient.refresh(day: budgetSourceDay) }
         .refreshable {
@@ -166,6 +164,184 @@ struct DailyAllowanceInlineBalance: View {
             .lineLimit(1)
             .minimumScaleFactor(0.75)
             .accessibilityIdentifier("entryTodayRemainingAmount")
+    }
+}
+
+/// Personal fork: the living card opens a concrete arithmetic breakdown plus a
+/// per-day ledger, replacing the old paragraph-style explanation alert.
+@MainActor
+private struct BudgetCalculationSheet: View {
+    @ObservedObject private var budgetStore = DailyBudgetStore.shared
+    @EnvironmentObject private var hubClient: HubIncomeClient
+    @Environment(\.dismiss) private var dismiss
+    let sourceDay: String
+
+    private var snapshot: HubIncomeDaySnapshot { hubClient.daySnapshot(for: sourceDay) }
+
+    /// The old rule skimmed 10% from every day whose income exceeded the fixed share.
+    private var reclaimTotalCents: Int64? {
+        guard let days = budgetStore.incomeResult?.days else { return nil }
+        var total: Int64 = 0
+        for day in days where day.livingBudgetCents != nil {
+            let allocatable = max(0, day.grossIncomeCents)
+            if allocatable > day.dailyFixedTargetCents { total += allocatable / 10 }
+        }
+        return total
+    }
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if let today = budgetStore.incomeResult?.today {
+                        todaySection(today)
+                        dailySection
+                    } else {
+                        Text(budgetStore.error ?? "预算暂时无法计算，原记录已保留。")
+                            .font(.footnote)
+                            .foregroundColor(.red)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle("今天怎么算")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private func todaySection(_ today: IncomeDailyBudgetDayResult) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("今天的算式")
+            row("今日收入", today.grossIncomeCents)
+            ForEach(HubIncomeApp.allCases) { app in
+                productSubRow(app)
+            }
+            subRow("账本收入", text: BudgetHomeStyle.amount(budgetStore.recordedIncomeCents(forSourceDay: sourceDay)))
+            row("存款（一半）", today.depositCents)
+            row("固定开销", today.fixedReserveCents)
+            Divider()
+            row("今日生活费", today.livingBudgetCents, emphasis: true, tint: tint(for: today.livingBudgetCents))
+            row("已花", today.eligibleExpenseCents)
+            row("现在剩余", today.todayRemainingCents, emphasis: true, tint: tint(for: today.todayRemainingCents))
+            if !snapshot.isComplete {
+                Text("有产品缺报，先按 0 计算，补上后自动重算。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private var dailySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("每日分账")
+            if let days = budgetStore.incomeResult?.days {
+                dailyHeaderRow
+                ForEach(days.reversed(), id: \.budgetDay) { day in
+                    dailyRow(day)
+                }
+                Divider()
+                HStack(alignment: .firstTextBaseline) {
+                    Text("累计省下")
+                        .font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    Text(budgetStore.totalSavedCents.map { BudgetHomeStyle.amount($0, minimumFractionDigits: 2) } ?? "待更新")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(tint(for: budgetStore.totalSavedCents))
+                }
+                if let reclaim = reclaimTotalCents {
+                    Text("结余 = 生活费 − 当天花销；其中收回的原 10% 备用金合计 \(BudgetHomeStyle.amount(reclaim))。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    private func productSubRow(_ app: HubIncomeApp) -> some View {
+        let report = snapshot.reports[app]
+        let text = report?.state == .reported
+            ? report?.amountWithoutCurrencySymbolText ?? "—"
+            : report?.state.title ?? "待更新"
+        return subRow(app.title, text: text)
+    }
+
+    private var dailyHeaderRow: some View {
+        HStack(spacing: 0) {
+            Text("日期")
+                .frame(width: 46, alignment: .leading)
+            ForEach(["收入", "存款", "固定", "结余"], id: \.self) { title in
+                Text(title)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundColor(.secondary)
+    }
+
+    private func dailyRow(_ day: IncomeDailyBudgetDayResult) -> some View {
+        HStack(spacing: 0) {
+            Text(String(day.budgetDay.suffix(5)))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.secondary)
+                .frame(width: 46, alignment: .leading)
+            dailyCell(day.grossIncomeCents)
+            dailyCell(day.depositCents)
+            dailyCell(day.fixedReserveCents)
+            dailyCell(day.todayRemainingCents, tint: tint(for: day.todayRemainingCents))
+        }
+        .padding(.vertical, 1)
+    }
+
+    @ViewBuilder
+    private func dailyCell(_ cents: Int64?, tint: Color = .primary) -> some View {
+        Text(cents.map { BudgetHomeStyle.jarAmount($0) } ?? "待更新")
+            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .monospacedDigit()
+            .foregroundColor(tint)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private func row(_ title: String, _ cents: Int64?, emphasis: Bool = false, tint: Color = .primary) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.system(size: emphasis ? 17 : 15, weight: emphasis ? .semibold : .regular))
+            Spacer()
+            Text(cents.map { BudgetHomeStyle.amount($0, minimumFractionDigits: 2) } ?? "待更新")
+                .font(.system(size: emphasis ? 21 : 16, weight: emphasis ? .bold : .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(tint)
+        }
+    }
+
+    private func subRow(_ title: String, text: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .padding(.leading, 12)
+            Spacer()
+            Text(text)
+                .font(.footnote)
+                .monospacedDigit()
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundColor(.secondary)
+    }
+
+    private func tint(for cents: Int64?) -> Color {
+        (cents ?? 0) < 0 ? BudgetHomeStyle.overdrawn : .primary
     }
 }
 
