@@ -90,7 +90,7 @@ struct DailyAllowanceView: View {
         .alert("今日额度怎么算", isPresented: $showCalculation) {
             Button("明白了", role: .cancel) {}
         } message: {
-            Text("用本期应用收益加账本收入计算，缺的应用收益补上后重算。50%存款，10%预留备用，再预留下月固定开销，余下是今天的生活费。收入不够当天固定预留时，全部用于生活。每日生活费结余带正负号计入累计。")
+            Text("用本期应用收益加账本收入计算，缺的应用收益补上后重算。50%存款，然后足额预留下月固定开销，余下是今天的生活费，收入不够时生活额度可以为负。每日生活费结余带正负号计入累计，负数跨天累加，转正后继续累加。")
         }
         .task(id: budgetSourceDay) { await hubClient.refresh(day: budgetSourceDay) }
         .refreshable {

@@ -114,8 +114,10 @@ do {
     try testMonthBoundaryAndSourceDayMapping()
     try testRecordedIncomeAggregationAndSourceMapping()
     try testRecordedIncomeReplaysWithHubReports()
+    try testNegativeLivingBudgetAccumulation()
+    try testReserveReclaimConservation()
     try testInvalidOrMissingInput()
-    print("PASS: 12 income daily budget scenarios")
+    print("PASS: 14 income daily budget scenarios")
 } catch {
     fatalError("Income daily budget test failed: \(error)")
 }
@@ -133,12 +135,11 @@ private func testGrossSplitAndEligibleExpense() throws {
     try check(today.sourceDay == "2026-11-03", "budget day must use the actual income source day two days earlier")
     try check(today.grossIncomeCents == 40_000, "sum both published app values")
     try check(today.depositCents == 20_000, "deposit half of gross income before living expenses")
-    try check(today.activeReserveCents == 4_000, "active reserve is ten percent of gross income")
-    try check(today.fixedReserveCents == 10_000, "fixed reservation is limited by the daily target")
-    try check(today.livingBudgetCents == 6_000, "eligible living expenses do not reduce the starting allowance")
-    try check(today.eligibleExpenseCents == 5_000 && today.todayRemainingCents == 1_000, "eligible living expense reduces today's balance exactly once")
+    try check(today.fixedReserveCents == 10_000, "fixed reservation is funded in full up to the daily target")
+    try check(today.livingBudgetCents == 10_000, "the remainder after deposit and fixed costs is today's living allowance")
+    try check(today.eligibleExpenseCents == 5_000 && today.todayRemainingCents == 5_000, "eligible living expense reduces today's balance exactly once")
     try check(
-        today.depositCents! + today.activeReserveCents! + today.fixedReserveCents! + today.livingBudgetCents! == today.grossIncomeCents,
+        today.depositCents! + today.fixedReserveCents! + today.livingBudgetCents! == today.grossIncomeCents,
         "all allocation cents must sum exactly to gross income"
     )
 
@@ -151,7 +152,7 @@ private func testGrossSplitAndEligibleExpense() throws {
             )
         ]).today
         try check(
-            penny.depositCents! + penny.activeReserveCents! + penny.fixedReserveCents! + penny.livingBudgetCents! == Int64(cents),
+            penny.depositCents! + penny.fixedReserveCents! + penny.livingBudgetCents! == Int64(cents),
             "odd-cent percentage splits must conserve every cent"
         )
     }
@@ -162,23 +163,22 @@ private func testLowIncomeAndZeroIncome() throws {
         input("2026-11-05", income: .init(coWorkCents: 10_167, duoCents: 0), fixedTarget: 425_000)
     ]).today
     try check(exactThreshold.dailyFixedTargetCents == 10_167, "30-day target is distributed exactly")
-    try check(exactThreshold.depositCents == 0, "income at the fixed daily target is not saved")
-    try check(exactThreshold.activeReserveCents == 0, "income at the target has no active reserve")
-    try check(exactThreshold.fixedReserveCents == 0, "low income is not pre-reserved for fixed costs")
-    try check(exactThreshold.livingBudgetCents == 10_167, "low income is entirely available for living")
+    try check(exactThreshold.depositCents == 5_083, "half of a low income is still saved")
+    try check(exactThreshold.fixedReserveCents == 10_167, "fixed costs are always pre-reserved in full")
+    try check(exactThreshold.livingBudgetCents == -5_083, "income below the fixed share leaves the living budget negative")
 
     let zero = try calculate([
         input("2026-11-05", income: .init(coWorkCents: 0, duoCents: 0), fixedTarget: 425_000)
     ], openingBuffer: 2_500).today
     try check(zero.incomeStatus == .ready && zero.budgetStatus == .ready, "a complete zero is not pending")
-    try check(zero.grossIncomeCents == 0 && zero.livingBudgetCents == 0, "zero income produces a real zero allowance")
-    try check(zero.bufferIncludingTodayCents == 2_500, "zero income does not erase existing buffer")
+    try check(zero.grossIncomeCents == 0 && zero.livingBudgetCents == -10_167, "zero income still funds fixed costs and leaves living negative")
+    try check(zero.bufferIncludingTodayCents == 0, "the unfunded living share consumes the existing buffer")
 
     let negative = try calculate([
         input("2026-11-05", income: .init(coWorkCents: -500, duoCents: 0), fixedTarget: 425_000)
     ]).today
-    try check(negative.incomeStatus == .ready && negative.grossIncomeCents == -500 && negative.livingBudgetCents == 0, "negative published refund is retained but floored at zero for allocation")
-    try check(negative.livingBudgetCents == 0, "negative gross income cannot create a negative allowance")
+    try check(negative.incomeStatus == .ready && negative.grossIncomeCents == -500, "negative published refund is retained in gross income")
+    try check(negative.livingBudgetCents == -10_167, "negative gross income allocates from a zero floor and still funds fixed costs")
 }
 
 private func testFixedDailyRemainderAndMonthlyCap() throws {
@@ -224,33 +224,33 @@ private func testLiveBufferAndDayCloseSettlement() throws {
             fixedTarget: 0
         )
     ], openingBuffer: 1_000).today
-    try check(result.depositCents == 5_000 && result.activeReserveCents == 1_000, "daily reserve components are recorded once")
-    try check(result.livingBudgetCents == 4_000 && result.todayRemainingCents == 1_000, "remaining living budget is visible")
+    try check(result.depositCents == 5_000, "deposit is half of gross income")
+    try check(result.livingBudgetCents == 5_000 && result.todayRemainingCents == 2_000, "remaining living budget is visible")
     try check(result.bufferThroughYesterdayCents == 1_000, "opening buffer is separate from today's allocation")
-    try check(result.bufferIncludingTodayCents == 2_000, "live buffer includes active reserve but not unspent living money")
+    try check(result.bufferIncludingTodayCents == 1_000, "live buffer equals the opening buffer without unspent living money")
     try check(result.bufferAtDayCloseCents == 3_000, "day close adds today's unused living amount once")
 }
 
 private func testVisibleLivingSavingsAndConfirmedFixedFunding() throws {
     let november5 = input("2026-11-05", income: .init(coWorkCents: 125_000, duoCents: 25_000), expenses: 4_200)
     let firstDay = try calculate([november5], openingBuffer: 1_000, openingFixed: 40_333)
-    try check(firstDay.today.todayRemainingCents == 45_633, "today's signed living balance is the remainder after one expense deduction")
-    try check(firstDay.savedLivingThroughTodayCents == 45_633, "the cumulative display includes today's remainder without old balance or active reserve")
-    try check(firstDay.todaySavedLivingCents == 45_633, "without historical debt today's saved amount equals the day's balance")
+    try check(firstDay.today.todayRemainingCents == 60_633, "today's signed living balance is the remainder after one expense deduction")
+    try check(firstDay.savedLivingThroughTodayCents == 60_633, "the cumulative display includes today's remainder without old balance")
+    try check(firstDay.todaySavedLivingCents == 60_633, "without historical debt today's saved amount equals the day's balance")
     try check(firstDay.today.fixedReserveCents == 10_167, "the prior opening funding does not change the daily deduction")
     try check(firstDay.today.fixedReserveCents! + 40_333 == 50_500, "the confirmed fixed funding is counted once")
 
     let afterMidnight = try calculate([november5, input("2026-11-06")], openingFixed: 40_333)
-    try check(afterMidnight.savedLivingThroughTodayCents == 45_633, "midnight carries yesterday's remainder exactly once")
-    try check(afterMidnight.todaySavedLivingCents == 0, "past positive savings do not inflate today's saved amount")
+    try check(afterMidnight.savedLivingThroughTodayCents == 50_466, "midnight carries the signed balances including the new day's fixed deficit")
+    try check(afterMidnight.todaySavedLivingCents == -10_167, "a day whose fixed funding exceeds its income shows a negative saved amount")
 
     let pendingToday = try calculate([november5, input("2026-11-06", income: .init())], openingFixed: 40_333)
-    try check(pendingToday.savedLivingThroughTodayCents == 45_633, "a zero-income day without spending preserves cumulative savings")
+    try check(pendingToday.savedLivingThroughTodayCents == 50_466, "a zero-income day adds its fixed funding deficit to the cumulative balance")
 
     let november6 = input("2026-11-06", income: .init(coWorkCents: 100_000, duoCents: 0), expenses: 100_000)
     let overspentDay = try calculate([november5, november6], openingFixed: 40_333)
-    try check(overspentDay.days[1].todayRemainingCents == -70_167, "today's signed living balance keeps the full overspend")
-    try check(overspentDay.savedLivingThroughTodayCents == -24_534, "cumulative savings add the signed daily balance without a zero floor")
+    try check(overspentDay.days[1].todayRemainingCents == -60_167, "today's signed living balance keeps the full overspend")
+    try check(overspentDay.savedLivingThroughTodayCents == 466, "cumulative savings add the signed daily balance without a zero floor")
 
     let sameIncomeWithoutSpending = try calculate([
         november5,
@@ -267,26 +267,27 @@ private func testVisibleLivingSavingsAndConfirmedFixedFunding() throws {
 
     let november7 = input("2026-11-07", income: .init(coWorkCents: 100_000, duoCents: 0), expenses: 0)
     let afterPositiveDay = try calculate([november5, november6, november7], openingFixed: 40_333)
-    try check(afterPositiveDay.days[2].todayRemainingCents == 29_833, "the following day's positive living balance is available")
-    try check(afterPositiveDay.savedLivingThroughTodayCents == 5_299, "the following day's savings offset the carried deficit exactly once")
-    try check(afterPositiveDay.todaySavedLivingCents == 5_299, "today's saved display also subtracts the prior negative cumulative balance")
+    try check(afterPositiveDay.days[2].todayRemainingCents == 39_833, "the following day's positive living balance is available")
+    try check(afterPositiveDay.savedLivingThroughTodayCents == 40_299, "the following day's savings offset the carried deficit exactly once")
+    try check(afterPositiveDay.todaySavedLivingCents == 39_833, "today's saved display also subtracts the prior negative cumulative balance")
 
     let backdatedExpense = input("2026-11-06", income: .init(coWorkCents: 100_000), expenses: 110_000)
     let historyRevised = try calculate([november5, backdatedExpense, november7], openingFixed: 40_333)
-    try check(historyRevised.todaySavedLivingCents == -4_701 && historyRevised.savedLivingThroughTodayCents == -4_701,
+    try check(historyRevised.todaySavedLivingCents == 30_299 && historyRevised.savedLivingThroughTodayCents == 30_299,
         "a backdated expense changes both today's saved amount and the cumulative balance")
 
+    let heavyOverspend = input("2026-11-06", income: .init(coWorkCents: 100_000), expenses: 200_000)
     let smallPositiveDay = input("2026-11-07", income: .init(coWorkCents: 10_000), fixedTarget: 0)
-    let debtRemaining = try calculate([november5, november6, smallPositiveDay], openingFixed: 40_333)
-    try check(debtRemaining.today.todayRemainingCents == 4_000, "the daily living balance stays separately available")
-    try check(debtRemaining.todaySavedLivingCents == -20_534 && debtRemaining.savedLivingThroughTodayCents == -20_534,
+    let debtRemaining = try calculate([november5, heavyOverspend, smallPositiveDay], openingFixed: 40_333)
+    try check(debtRemaining.today.todayRemainingCents == 5_000, "the daily living balance stays separately available")
+    try check(debtRemaining.todaySavedLivingCents == -94_534 && debtRemaining.savedLivingThroughTodayCents == -94_534,
         "both saved displays remain negative until the carried deficit is covered")
 
     let november8 = input("2026-11-08", income: .init(coWorkCents: 100_000), expenses: 0)
     let debtCleared = try calculate([november5, november6, november7, november8], openingFixed: 40_333)
     try check(debtCleared.todaySavedLivingCents == debtCleared.today.todayRemainingCents,
         "after debt is covered it is not subtracted again on subsequent days")
-    try check(debtCleared.savedLivingThroughTodayCents == 35_132, "cumulative savings continue from the covered balance")
+    try check(debtCleared.savedLivingThroughTodayCents == 80_132, "cumulative savings continue from the covered balance")
 }
 
 private func testOverdraftFloorAndUncoveredAmount() throws {
@@ -298,7 +299,7 @@ private func testOverdraftFloorAndUncoveredAmount() throws {
             fixedTarget: 0
         )
     ], openingBuffer: 500).today
-    try check(result.todayRemainingCents == -2_000, "today overage is reported separately from the allowance")
+    try check(result.todayRemainingCents == -1_000, "today overage is reported separately from the allowance")
     try check(result.bufferIncludingTodayCents == 0, "overspending consumes the buffer immediately and floors at zero")
     try check(result.uncoveredOverspendCents == 500, "overspending beyond the buffer is visible without a negative balance")
     try check(result.bufferAtDayCloseCents == 0, "an uncovered deficit is not charged again at day close")
@@ -322,13 +323,13 @@ private func testPartialIncomeAndMonthlyFunding() throws {
         openingFixed: 2_000
     )
     try check(result.days[0].incomeStatus == .pending && result.days[0].grossIncomeCents == 0, "no reports currently contribute zero")
-    try check(result.days[0].livingBudgetCents == 0 && result.days[0].depositCents == 0, "a zero-income day contributes zero to living and deposits")
+    try check(result.days[0].livingBudgetCents == -10_167 && result.days[0].depositCents == 0, "a zero-income day still funds fixed costs out of living")
     try check(result.days[0].bufferThroughYesterdayCents == 1_000, "known opening is preserved")
     try check(result.days[1].incomeStatus == .pending && result.days[1].grossIncomeCents == 20_000, "one published app is enough to calculate the day's allocation")
-    try check(result.days[1].budgetStatus == .ready && result.days[1].fixedReserveCents == 8_000, "a missing day does not block later fixed funding")
-    try check(result.days[1].depositCents == 10_000 && result.days[1].bufferIncludingTodayCents == 3_000, "the reported amount funds the usual allocations")
+    try check(result.days[1].budgetStatus == .ready && result.days[1].fixedReserveCents == 10_167, "a missing day does not block later fixed funding")
+    try check(result.days[1].depositCents == 10_000 && result.days[1].bufferIncludingTodayCents == 0, "the reported amount funds the usual allocations")
     try check(result.today.budgetStatus == .ready && result.today.livingBudgetCents == 0, "a new month starts a new fixed fund")
-    try check(result.today.bufferIncludingTodayCents == 5_000, "the running balance remains calculable across months")
+    try check(result.today.bufferIncludingTodayCents == 0, "the running balance remains calculable across months")
 }
 
 private func testBackfillAndRepeatedReplay() throws {
@@ -341,8 +342,8 @@ private func testBackfillAndRepeatedReplay() throws {
     let backfilled = input("2026-11-05", income: .init(coWorkCents: 20_000, duoCents: 4_000), expenses: 2_000, fixedTarget: 30_000)
     let revised = try calculate([backfilled, secondDay], switchDay: "2026-11-05", through: "2026-11-06", openingBuffer: 1_000)
     try check(revised.days[0].grossIncomeCents == 24_000, "the second product is added to the original source day")
-    try check(revised.days[0].depositCents == 12_000 && revised.days[0].todayRemainingCents == 6_600, "backfill recalculates both savings allocation and daily living")
-    try check(revised.savedLivingThroughTodayCents == 13_600, "the corrected remainder contributes once to cumulative savings")
+    try check(revised.days[0].depositCents == 12_000 && revised.days[0].todayRemainingCents == 9_000, "backfill recalculates both savings allocation and daily living")
+    try check(revised.savedLivingThroughTodayCents == 18_000, "the corrected remainder contributes once to cumulative savings")
     try check(revised.days[1].bufferThroughYesterdayCents != initial.days[1].bufferThroughYesterdayCents, "backfill replays cumulative buffer from the opening")
 }
 
@@ -431,12 +432,12 @@ private func testRecordedIncomeReplaysWithHubReports() throws {
     try check(localOnly.today.sourceDay == "2026-11-05", "November 7 budget uses the November 5 source period")
     try check(localOnly.today.incomeStatus == .pending, "local income does not pretend missing Hub reports arrived")
     try check(localOnly.today.grossIncomeCents == 30_000, "local income remains available when all Hub apps are missing")
-    try check(localOnly.today.depositCents == 15_000 && localOnly.today.activeReserveCents == 3_000,
-        "local income participates in deposit and active reserve splits")
-    try check(localOnly.today.fixedReserveCents == 10_167 && localOnly.today.livingBudgetCents == 1_833,
+    try check(localOnly.today.depositCents == 15_000,
+        "local income participates in the deposit split")
+    try check(localOnly.today.fixedReserveCents == 10_167 && localOnly.today.livingBudgetCents == 4_833,
         "local income participates in fixed and living allocations")
-    try check(localOnly.today.todayRemainingCents == 1_333 && localOnly.savedLivingThroughTodayCents == 1_333,
-        "local income updates today's living balance and cumulative savings")
+    try check(localOnly.today.todayRemainingCents == 4_333 && localOnly.savedLivingThroughTodayCents == -16_001,
+        "local income updates today's living balance; the earlier zero days fund fixed costs and carry negative balances")
 
     let partialReport = input(
         "2026-11-07",
@@ -465,11 +466,11 @@ private func testRecordedIncomeReplaysWithHubReports() throws {
     try check(revised == repeated, "replaying a corrected product report does not add local income again")
     try check(revised.today.incomeStatus == .ready && revised.today.grossIncomeCents == 34_500,
         "a revised Hub product replaces its earlier value while local income is added once")
-    try check(revised.today.depositCents == 17_250 && revised.today.activeReserveCents == 3_450,
-        "corrected source income recalculates deposit and reserve")
-    try check(revised.today.fixedReserveCents == 10_167 && revised.today.livingBudgetCents == 3_633,
+    try check(revised.today.depositCents == 17_250,
+        "corrected source income recalculates the deposit")
+    try check(revised.today.fixedReserveCents == 10_167 && revised.today.livingBudgetCents == 7_083,
         "corrected source income recalculates fixed and living allocations")
-    try check(revised.today.todayRemainingCents == 3_133 && revised.savedLivingThroughTodayCents == 3_133,
+    try check(revised.today.todayRemainingCents == 6_583 && revised.savedLivingThroughTodayCents == -13_751,
         "corrected source income replays today's and cumulative savings")
 }
 
@@ -498,4 +499,43 @@ private func testInvalidOrMissingInput() throws {
             input("2026-11-05", income: .init(), recordedIncomeCents: -1)
         ])
     }, "recorded income cannot be negative")
+}
+
+private func testNegativeLivingBudgetAccumulation() throws {
+    let deficitDay1 = input("2026-11-05", income: .init())
+    let deficitDay2 = input("2026-11-06", income: .init())
+    let partialDay = input("2026-11-07", income: .init(coWorkCents: 10_000))
+    let recoveryDay = input("2026-11-08", income: .init(coWorkCents: 100_000))
+
+    let throughTwo = try calculate([deficitDay1, deficitDay2], openingFixed: 0)
+    try check(throughTwo.days[0].livingBudgetCents == -10_167 && throughTwo.days[0].todayRemainingCents == -10_167,
+        "a zero-income day starts living budget negative from full fixed funding")
+    try check(throughTwo.days[1].todayRemainingCents == -10_167, "a second short day keeps its own negative balance")
+    try check(throughTwo.savedLivingThroughTodayCents == -20_334 && throughTwo.todaySavedLivingCents == -20_334,
+        "consecutive short days accumulate the negative balance")
+
+    let throughThree = try calculate([deficitDay1, deficitDay2, partialDay], openingFixed: 0)
+    try check(throughThree.days[2].todayRemainingCents == -5_167, "a partial income day can still fall short of the fixed share")
+    try check(throughThree.savedLivingThroughTodayCents == -25_501 && throughThree.todaySavedLivingCents == -25_501,
+        "the negative accumulation deepens before recovery")
+
+    let recovered = try calculate([deficitDay1, deficitDay2, partialDay, recoveryDay], openingFixed: 0)
+    try check(recovered.days[3].todayRemainingCents == 39_833, "the recovery day has a positive living balance")
+    try check(recovered.savedLivingThroughTodayCents == 14_332, "a positive day accumulates the signed balances back toward positive")
+    try check(recovered.todaySavedLivingCents == 14_332, "today's saved display follows the recovered cumulative")
+}
+
+private func testReserveReclaimConservation() throws {
+    let day1 = input("2026-11-05", income: .init(coWorkCents: 100_000))
+    let day2 = input("2026-11-06", income: .init(coWorkCents: 50_000), expenses: 4_000)
+    let result = try calculate([day1, day2], openingFixed: 0)
+    try check(result.days[0].livingBudgetCents == 39_833, "the first day's living budget includes the old ten-percent reserve")
+    try check(result.days[1].livingBudgetCents == 14_833, "the second day's living budget includes its reserve")
+
+    // Old-rule replay for the same inputs kept the 10% reserve:
+    // day1 living 29_833; day2 living 9_833 minus 4_000 expenses.
+    let oldCumulative = Int64(29_833) + Int64(9_833 - 4_000)
+    let reclaimTotal = Int64(100_000 / 10) + Int64(50_000 / 10)
+    try check(result.savedLivingThroughTodayCents == oldCumulative + reclaimTotal,
+        "the reclaimed reserve lands in cumulative savings exactly once")
 }

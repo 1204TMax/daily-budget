@@ -70,7 +70,6 @@ public struct IncomeDailyBudgetDayResult: Equatable {
     public let grossIncomeCents: Int64
     public let dailyFixedTargetCents: Int64
     public let depositCents: Int64?
-    public let activeReserveCents: Int64?
     public let fixedReserveCents: Int64?
     public let livingBudgetCents: Int64?
     public let eligibleExpenseCents: Int64
@@ -333,44 +332,32 @@ public enum IncomeDailyBudgetCalculator {
                 operation: "adding local recorded income"
             )
             let allocatableIncome = max(0, grossIncome)
-            let deposit: Int64
-            let activeReserve: Int64
+            let deposit = allocatableIncome / 2
+            let remainder = try checkedSubtract(
+                allocatableIncome,
+                deposit,
+                operation: "subtracting deposit allocation"
+            )
             let fixedReserve: Int64?
             let livingBudget: Int64?
             let budgetStatus: IncomeDailyBudgetStatus
 
-            if allocatableIncome <= fixedDayTarget {
-                deposit = 0
-                activeReserve = 0
+            if fixedDayTarget == 0 {
                 fixedReserve = 0
-                livingBudget = allocatableIncome
+                livingBudget = remainder
+                budgetStatus = .ready
+            } else if let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth] {
+                let targetRemainder = input.monthlyFixedTargetCents > alreadyFunded
+                    ? input.monthlyFixedTargetCents - alreadyFunded
+                    : 0
+                let contribution = min(fixedDayTarget, targetRemainder)
+                fixedReserve = contribution
+                livingBudget = try checkedSubtract(remainder, contribution, operation: "allocating the remaining amount to living expenses")
                 budgetStatus = .ready
             } else {
-                deposit = allocatableIncome / 2
-                activeReserve = allocatableIncome / 10
-                let remainder = try checkedSubtract(
-                    try checkedSubtract(allocatableIncome, deposit, operation: "subtracting deposit allocation"),
-                    activeReserve,
-                    operation: "subtracting active reserve allocation"
-                )
-
-                if fixedDayTarget == 0 {
-                    fixedReserve = 0
-                    livingBudget = remainder
-                    budgetStatus = .ready
-                } else if let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth] {
-                    let targetRemainder = input.monthlyFixedTargetCents > alreadyFunded
-                        ? input.monthlyFixedTargetCents - alreadyFunded
-                        : 0
-                    let contribution = min(remainder, fixedDayTarget, targetRemainder)
-                    fixedReserve = contribution
-                    livingBudget = try checkedSubtract(remainder, contribution, operation: "allocating the remaining amount to living expenses")
-                    budgetStatus = .ready
-                } else {
-                    fixedReserve = nil
-                    livingBudget = nil
-                    budgetStatus = .pending
-                }
+                fixedReserve = nil
+                livingBudget = nil
+                budgetStatus = .pending
             }
 
             if let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth], let fixedReserve {
@@ -395,7 +382,7 @@ public enum IncomeDailyBudgetCalculator {
                 todayOverspend = remaining < 0 ? -remaining : 0
 
                 if let openingBuffer = bufferBalance {
-                    let available = try checkedAdd(openingBuffer, activeReserve, operation: "adding today's active reserve to the opening buffer")
+                    let available = openingBuffer
                     bufferBeforeOverspend = available
                     let overspend = todayOverspend!
                     let liveBalance = available > overspend ? available - overspend : 0
@@ -434,7 +421,6 @@ public enum IncomeDailyBudgetCalculator {
                 grossIncomeCents: grossIncome,
                 dailyFixedTargetCents: fixedDayTarget,
                 depositCents: deposit,
-                activeReserveCents: activeReserve,
                 fixedReserveCents: fixedReserve,
                 livingBudgetCents: livingBudget,
                 eligibleExpenseCents: input.eligibleExpenseCents,
