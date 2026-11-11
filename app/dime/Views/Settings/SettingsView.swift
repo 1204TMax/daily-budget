@@ -333,6 +333,12 @@ struct SettingsView: View {
                   systemImage: "clock.arrow.circlepath", title: "钱迹导入历史", colour: 130)
               }
 
+              NavigationLink(destination: SettingsBackupView()) {
+                SettingsRowView(
+                  systemImage: "arrow.up.to.line.square", title: "数据备份", colour: 111,
+                  optionalText: "工作台每日同步")
+              }
+
               SettingsRowView(
                 systemImage: "externaldrive.fill", title: "账单存储", colour: 111,
                 optionalText: "保存在本机")
