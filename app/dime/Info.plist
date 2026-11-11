@@ -22,6 +22,10 @@
 		<string>RecentTransactionConfigurationIntent</string>
 		<string>RecentWidgetConfigurationIntent</string>
 	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.example.personalbudget.backup</string>
+	</array>
 	<key>UIApplicationShortcutItems</key>
 	<array>
 		<dict>

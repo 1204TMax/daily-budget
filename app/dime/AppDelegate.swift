@@ -10,6 +10,15 @@ import SwiftUI
 class AppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _: UIApplication,
+        didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        // BGTask registrations are only honored before launch finishes.
+        BackupScheduler.shared.registerAtLaunch()
+        return true
+    }
+
+    func application(
+        _: UIApplication,
         configurationForConnecting connectingSceneSession: UISceneSession,
         options _: UIScene.ConnectionOptions
     ) -> UISceneConfiguration {

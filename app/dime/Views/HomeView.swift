@@ -210,6 +210,7 @@ struct HomeView: View {
                 if !QianjiCategoryCatalog.shared.isLoaded { await hubClient.refreshCategories() }
                 await hubClient.refresh()
             }
+            BackupScheduler.shared.checkAndRunIfNeeded()
         }
         .overlay(alignment: .top) {
             if qianjiMigration.isImporting {
