@@ -82,26 +82,100 @@ expect(requestObject["ocrText"] == nil, "The wire request must not send OCR as t
 let visionJSON = #"{"requestId":"vision-test-1","captureId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"ready","amountCents":1230,"categoryId":"5","bookId":"1","merchant":"星巴克","note":"购买咖啡","occurredAt":"2026-11-04T10:20:00","dateSource":"vision","model":"deepseek-flash","inputMode":"image","transactionType":"income"}"#
 let visionResponse = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(visionJSON.utf8))
 let captureDate = ISO8601DateFormatter().date(from: "2026-11-05T01:00:00Z")!
+let fixtureCaptureID = String(repeating: "a", count: 64)
+
+func validatedFixture(_ json: String, expectedCaptureID: String = fixtureCaptureID) throws -> ValidatedReceipt {
+    let response = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(json.utf8))
+    return try ReceiptCaptureModel.validateReadyResponse(
+        response,
+        expectedCaptureID: expectedCaptureID,
+        expectedBookID: "1",
+        capturedAt: captureDate
+    )
+}
+
 let visionReceipt = try ReceiptCaptureModel.validateReadyResponse(
     visionResponse,
-    expectedCaptureID: String(repeating: "a", count: 64),
+    expectedCaptureID: fixtureCaptureID,
     expectedBookID: "1",
     capturedAt: captureDate
 )
 expect(visionReceipt.amountCents == 1230, "A vision response must preserve exact integer cents.")
 expect(visionReceipt.note == "购买咖啡", "The semantic purchase description must survive native validation.")
 expect(visionReceipt.transactionType == .income, "A confirmed income direction must survive native validation.")
+let expectedVisionDate = ISO8601DateFormatter().date(from: "2026-11-04T02:20:00Z")!
+expect(abs(visionReceipt.occurredAt.timeIntervalSince(expectedVisionDate)) < 1,
+       "A valid explicit date from a supported source must be preserved.")
+
+func expectCaptureDate(_ json: String, _ message: String) throws {
+    let receipt = try validatedFixture(json)
+    expect(abs(receipt.occurredAt.timeIntervalSince(captureDate)) < 0.001, message)
+}
+
+let missingDateJSON = visionJSON
+    .replacingOccurrences(of: #""occurredAt":"2026-11-04T10:20:00","#, with: "")
+    .replacingOccurrences(of: #""dateSource":"vision","#, with: "")
+try expectCaptureDate(missingDateJSON, "A missing date and source must use the request capture time.")
+
+let missingSourceJSON = visionJSON.replacingOccurrences(of: #""dateSource":"vision","#, with: "")
+try expectCaptureDate(missingSourceJSON, "A valid date without its source must use the request capture time.")
+
+let badDateJSON = visionJSON.replacingOccurrences(of: #""occurredAt":"2026-11-04T10:20:00""#, with: #""occurredAt":"not-a-date""#)
+try expectCaptureDate(badDateJSON, "An invalid explicit date must use the request capture time.")
+
+let captureSourceJSON = visionJSON.replacingOccurrences(of: #""dateSource":"vision""#, with: #""dateSource":"capture""#)
+try expectCaptureDate(captureSourceJSON, "A capture source must use the request capture time even if occurredAt is populated.")
+
+let unknownSourceJSON = visionJSON.replacingOccurrences(of: #""dateSource":"vision""#, with: #""dateSource":"unknown""#)
+try expectCaptureDate(unknownSourceJSON, "An unknown date source must use the request capture time.")
+
+let malformedOptionalJSON = visionJSON
+    .replacingOccurrences(of: #""occurredAt":"2026-11-04T10:20:00""#, with: #""occurredAt":{"value":"invalid"}"#)
+    .replacingOccurrences(of: #""dateSource":"vision""#, with: #""dateSource":73"#)
+    .replacingOccurrences(of: #""merchant":"星巴克""#, with: #""merchant":["星巴克"]"#)
+    .replacingOccurrences(of: #""note":"购买咖啡""#, with: #""note":{"text":"购买咖啡"}"#)
+    .replacingOccurrences(of: #""categoryId":"5""#, with: #""categoryId":17"#)
+let malformedOptionalReceipt = try validatedFixture(malformedOptionalJSON)
+expect(malformedOptionalReceipt.merchant == nil && malformedOptionalReceipt.note == nil,
+       "Malformed optional merchant and note values must be dropped without rejecting the receipt.")
+expect(malformedOptionalReceipt.categoryID == nil,
+       "A malformed optional category must be dropped so the local fallback can be used.")
+expect(abs(malformedOptionalReceipt.occurredAt.timeIntervalSince(captureDate)) < 0.001,
+       "Malformed optional date fields must use the request capture time.")
+
+let longMerchantJSON = String(data: try JSONEncoder().encode(String(repeating: "店", count: 161)), encoding: .utf8)!
+let longNoteJSON = String(data: try JSONEncoder().encode(String(repeating: "字", count: 501)), encoding: .utf8)!
+let overlongOptionalJSON = visionJSON
+    .replacingOccurrences(of: #""merchant":"星巴克""#, with: #""merchant":\#(longMerchantJSON)"#)
+    .replacingOccurrences(of: #""note":"购买咖啡""#, with: #""note":\#(longNoteJSON)"#)
+let overlongOptionalReceipt = try validatedFixture(overlongOptionalJSON)
+expect(overlongOptionalReceipt.merchant == nil && overlongOptionalReceipt.note == nil,
+       "Overlong optional text must be dropped without blocking saving.")
 
 let noCategoryJSON = visionJSON.replacingOccurrences(of: #""categoryId":"5","#, with: "")
 let noCategoryResponse = try JSONDecoder().decode(ReceiptRecognizeResponse.self, from: Data(noCategoryJSON.utf8))
 let noCategoryReceipt = try ReceiptCaptureModel.validateReadyResponse(
     noCategoryResponse,
-    expectedCaptureID: String(repeating: "a", count: 64),
+    expectedCaptureID: fixtureCaptureID,
     expectedBookID: "1",
     capturedAt: captureDate
 )
 expect(noCategoryReceipt.categoryID == nil && noCategoryReceipt.amountCents == 1230,
        "A confirmed expense without a category can be assigned to the local fallback.")
+
+for (json, expectedID, message) in [
+    (visionJSON.replacingOccurrences(of: #""amountCents":1230"#, with: #""amountCents":0"#), fixtureCaptureID, "A zero amount must remain rejected."),
+    (visionJSON.replacingOccurrences(of: #""status":"ready""#, with: #""status":"needs_review""#), fixtureCaptureID, "A pending recognition must remain rejected."),
+    (visionJSON, String(repeating: "b", count: 64), "A response with a mismatched capture identity must remain rejected."),
+    (visionJSON.replacingOccurrences(of: #""bookId":"1""#, with: #""bookId":"2""#), fixtureCaptureID, "A response with a mismatched book identity must remain rejected."),
+] {
+    do {
+        _ = try validatedFixture(json, expectedCaptureID: expectedID)
+        fatalError(message)
+    } catch {
+        // Each malformed or non-ready fixture must fail validation.
+    }
+}
 
 
 let legacyOCRJSON = #"{"requestId":"old-ocr-cache","captureId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"ready","amountCents":1230,"categoryId":"5","bookId":"1","merchant":"星巴克","note":"购买咖啡","occurredAt":"2026-11-04T10:20:00","dateSource":"ocr","model":"deepseek-flash"}"#
@@ -110,7 +184,7 @@ expect(legacyOCRResponse.transactionType == .expense, "A cached response without
 do {
     _ = try ReceiptCaptureModel.validateReadyResponse(
         legacyOCRResponse,
-        expectedCaptureID: String(repeating: "a", count: 64),
+        expectedCaptureID: fixtureCaptureID,
         expectedBookID: "1",
         capturedAt: captureDate
     )

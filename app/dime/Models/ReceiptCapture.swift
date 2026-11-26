@@ -65,14 +65,14 @@ struct ReceiptRecognizeResponse: Decodable {
         requestId = try container.decode(String.self, forKey: .requestId)
         captureId = try container.decode(String.self, forKey: .captureId)
         status = try container.decode(String.self, forKey: .status)
-        reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        reason = try? container.decode(String.self, forKey: .reason)
         amountCents = try container.decodeIfPresent(Int64.self, forKey: .amountCents)
-        categoryId = try container.decodeIfPresent(String.self, forKey: .categoryId)
+        categoryId = try? container.decode(String.self, forKey: .categoryId)
         bookId = try container.decode(String.self, forKey: .bookId)
-        merchant = try container.decodeIfPresent(String.self, forKey: .merchant)
-        note = try container.decodeIfPresent(String.self, forKey: .note)
-        occurredAt = try container.decodeIfPresent(String.self, forKey: .occurredAt)
-        dateSource = try container.decodeIfPresent(String.self, forKey: .dateSource)
+        merchant = try? container.decode(String.self, forKey: .merchant)
+        note = try? container.decode(String.self, forKey: .note)
+        occurredAt = try? container.decode(String.self, forKey: .occurredAt)
+        dateSource = try? container.decode(String.self, forKey: .dateSource)
         model = try container.decodeIfPresent(String.self, forKey: .model)
         inputMode = try container.decodeIfPresent(String.self, forKey: .inputMode)
         transactionType = container.contains(.transactionType)
@@ -105,8 +105,6 @@ enum ReceiptCaptureModelError: Error, LocalizedError {
     case unsupportedInputMode
     case invalidAmount
     case invalidBook
-    case invalidDate
-    case invalidTextField
 
     var errorDescription: String? {
         switch self {
@@ -122,10 +120,6 @@ enum ReceiptCaptureModelError: Error, LocalizedError {
             return "无法确认唯一且有效的交易金额，本次未记账。"
         case .invalidBook:
             return "服务器返回的账本与当前选择不一致，本次未记账。"
-        case .invalidDate:
-            return "无法确认有效的交易日期，本次未记账。"
-        case .invalidTextField:
-            return "服务器返回的交易对象或备注信息无效，本次未记账。"
         }
     }
 }
@@ -262,37 +256,25 @@ enum ReceiptCaptureModel {
             throw ReceiptCaptureModelError.invalidAmount
         }
         let occurredAt: Date
-        if let rawDate = response.occurredAt {
-            guard let parsed = parseISO8601(rawDate),
-                  parsed.timeIntervalSince1970 > 0,
-                  parsed <= capturedAt.addingTimeInterval(5 * 60) else {
-                throw ReceiptCaptureModelError.invalidDate
-            }
+        if response.dateSource == "ocr" || response.dateSource == "vision",
+           let rawDate = response.occurredAt,
+           let parsed = parseISO8601(rawDate),
+           parsed.timeIntervalSince1970 > 0,
+           parsed <= capturedAt.addingTimeInterval(5 * 60) {
             occurredAt = parsed
-        } else if response.dateSource == "capture" {
-            occurredAt = capturedAt
         } else {
-            throw ReceiptCaptureModelError.invalidDate
+            occurredAt = capturedAt
         }
 
-        if let dateSource = response.dateSource,
-           dateSource != "ocr" && dateSource != "vision" && dateSource != "capture" {
-            throw ReceiptCaptureModelError.invalidDate
-        }
-
-        do {
-            return ValidatedReceipt(
-                amountCents: amountCents,
-                categoryID: clean(response.categoryId),
-                bookID: expectedBookID,
-                transactionType: response.transactionType,
-                merchant: try clean(response.merchant, maximumLength: 160),
-                note: try clean(response.note, maximumLength: 500),
-                occurredAt: occurredAt
-            )
-        } catch {
-            throw ReceiptCaptureModelError.invalidTextField
-        }
+        return ValidatedReceipt(
+            amountCents: amountCents,
+            categoryID: clean(response.categoryId),
+            bookID: expectedBookID,
+            transactionType: response.transactionType,
+            merchant: cleanOptionalText(response.merchant, maximumLength: 160),
+            note: cleanOptionalText(response.note, maximumLength: 500),
+            occurredAt: occurredAt
+        )
     }
 
     private static func clean(_ value: String?) -> String? {
@@ -362,7 +344,7 @@ enum ReceiptCaptureModel {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func clean(_ value: String?, maximumLength: Int) throws -> String? {
+    private static func cleanOptionalText(_ value: String?, maximumLength: Int) -> String? {
         guard let value else { return nil }
         let normalized = value
             .replacingOccurrences(of: "\r", with: " ")
@@ -370,7 +352,7 @@ enum ReceiptCaptureModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard normalized.count <= maximumLength,
               !normalized.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
-            throw ReceiptCaptureModelError.invalidTextField
+            return nil
         }
         return normalized.isEmpty ? nil : normalized
     }
