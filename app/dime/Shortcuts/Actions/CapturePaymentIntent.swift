@@ -4,7 +4,7 @@ import Foundation
 @available(iOS 16.0, *)
 struct CapturePaymentIntent: AppIntent {
     static var title: LocalizedStringResource = "识别收支截图并记账"
-    static var description = IntentDescription("把收入或支出截图交给工作台识别，再写入本机账本。")
+    static var description = IntentDescription("识别收入或支出截图（经工作台，或用本机保存的密钥直连 DeepSeek），再写入本机账本。")
     static var openAppWhenRun = false
 
     @Parameter(

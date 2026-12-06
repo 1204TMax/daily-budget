@@ -5,10 +5,10 @@ struct BudgetFundsCards: View {
     let savedTodayCents: Int64?
     let depositCents: Int64?
     let depositTodayCents: Int64?
-    let fixedFundedCents: Int64?
+    let fixedReserveCents: Int64?
+    let fixedBalanceCents: Int64?
     let fixedTargetCents: Int64?
     let hasIncomeError: Bool
-    let onEditFixed: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -19,8 +19,10 @@ struct BudgetFundsCards: View {
                 accent: BudgetHomeStyle.depositAccent,
                 top: BudgetHomeStyle.depositTop,
                 bottom: BudgetHomeStyle.depositBottom,
-                front: JarMetric(label: "今日", value: depositTodayText),
-                back: JarMetric(label: "累计", value: depositTotalText)
+                metrics: [
+                    JarMetric(label: "今日", value: depositTodayText),
+                    JarMetric(label: "累计", value: depositTotalText)
+                ]
             )
 
             fundCard(
@@ -30,10 +32,12 @@ struct BudgetFundsCards: View {
                 accent: BudgetHomeStyle.fixedAccent,
                 top: BudgetHomeStyle.fixedTop,
                 bottom: BudgetHomeStyle.fixedBottom,
-                front: JarMetric(label: "已备", value: fixedFundedText),
-                back: JarMetric(label: "目标", value: fixedTargetText),
-                progress: fixedProgress,
-                onEdit: onEditFixed
+                metrics: [
+                    JarMetric(label: "本月已存", value: fixedReserveText),
+                    JarMetric(label: "本月余额", value: fixedBalanceText),
+                    JarMetric(label: "目标", value: fixedTargetText)
+                ],
+                progress: fixedProgress
             )
 
             fundCard(
@@ -43,8 +47,10 @@ struct BudgetFundsCards: View {
                 accent: BudgetHomeStyle.dailySavedAccent,
                 top: BudgetHomeStyle.dailySavedTop,
                 bottom: BudgetHomeStyle.dailySavedBottom,
-                front: JarMetric(label: "今日", value: savedTodayCents.map(BudgetHomeStyle.jarAmount) ?? "待更新"),
-                back: JarMetric(label: "累计", value: savedCents.map(BudgetHomeStyle.jarAmount) ?? "待更新")
+                metrics: [
+                    JarMetric(label: "今日", value: savedTodayCents.map(BudgetHomeStyle.jarAmount) ?? "待更新"),
+                    JarMetric(label: "累计", value: savedCents.map(BudgetHomeStyle.jarAmount) ?? "待更新")
+                ]
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -60,14 +66,19 @@ struct BudgetFundsCards: View {
         return BudgetHomeStyle.jarAmount(depositCents)
     }
 
-    private var fixedFundedText: String {
-        guard !hasIncomeError, let fixedFundedCents else { return "待更新" }
-        return BudgetHomeStyle.jarAmount(fixedFundedCents)
+    private var fixedBalanceText: String {
+        guard !hasIncomeError, let fixedBalanceCents else { return "待更新" }
+        return BudgetHomeStyle.jarAmount(fixedBalanceCents)
+    }
+
+    private var fixedReserveText: String {
+        guard !hasIncomeError, let fixedReserveCents else { return "待更新" }
+        return BudgetHomeStyle.jarAmount(fixedReserveCents)
     }
 
     private var fixedProgress: Double {
-        guard !hasIncomeError, let fixedFundedCents, let fixedTargetCents, fixedTargetCents > 0 else { return 0 }
-        return min(1, max(0, Double(fixedFundedCents) / Double(fixedTargetCents)))
+        guard !hasIncomeError, let fixedReserveCents, let fixedTargetCents, fixedTargetCents > 0 else { return 0 }
+        return min(1, max(0, Double(fixedReserveCents) / Double(fixedTargetCents)))
     }
 
     private var fixedTargetText: String {
@@ -75,9 +86,9 @@ struct BudgetFundsCards: View {
     }
 
     private var fixedProgressAccessibilityLabel: String {
-        fixedFundedText == "待更新" || fixedTargetText == "待更新"
-            ? "固定支出筹款进度，待更新"
-            : "固定支出筹款进度"
+        fixedReserveText == "待更新" || fixedTargetText == "待更新"
+            ? "固定开销存入进度，待更新"
+            : "固定开销存入进度"
     }
 
     private func fundCard(
@@ -87,10 +98,8 @@ struct BudgetFundsCards: View {
         accent: Color,
         top: Color,
         bottom: Color,
-        front: JarMetric,
-        back: JarMetric,
-        progress: Double? = nil,
-        onEdit: (() -> Void)? = nil
+        metrics: [JarMetric],
+        progress: Double? = nil
     ) -> some View {
         GeometryReader { geometry in
             let width = geometry.size.width
@@ -109,8 +118,7 @@ struct BudgetFundsCards: View {
                 TurningJar(
                     title: title,
                     imageName: imageName,
-                    front: front,
-                    back: back,
+                    metrics: metrics,
                     width: width,
                     height: artHeight,
                     artworkWidth: artWidth,
@@ -133,19 +141,6 @@ struct BudgetFundsCards: View {
                             .frame(width: 18)
                             .accessibilityHidden(true)
                     }
-                .overlay(alignment: .trailing) {
-                    if let onEdit {
-                        Button(action: onEdit) {
-                            Image(systemName: "pencil")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(accent)
-                                .frame(width: 44, height: 44, alignment: .trailing)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("编辑固定支出金额")
-                    }
-                }
                 .padding(.horizontal, 6)
                 .padding(.top, 6)
 
@@ -178,8 +173,7 @@ private struct JarMetric {
 private struct TurningJar: View {
     let title: String
     let imageName: String
-    let front: JarMetric
-    let back: JarMetric
+    let metrics: [JarMetric]
     let width: CGFloat
     let height: CGFloat
     let artworkWidth: CGFloat
@@ -188,12 +182,14 @@ private struct TurningJar: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var angle: Double = 0
+    @State private var metricIndex = 0
     @State private var isTurning = false
 
     private static let frameAngles: [Double] = [0, 35, 70, 110, 145, 180]
 
     private var showsBack: Bool { angle > 90 }
-    private var metric: JarMetric { showsBack ? back : front }
+    private var metric: JarMetric { metrics[metricIndex] }
+    private var nextMetricIndex: Int { (metricIndex + 1) % metrics.count }
 
     var body: some View {
         Button(action: turn) {
@@ -225,14 +221,16 @@ private struct TurningJar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title)，\(metric.label) \(metric.value)")
-        .accessibilityHint("切换到\(showsBack ? front.label : back.label)金额")
+        .accessibilityHint("切换到\(metrics[nextMetricIndex].label)金额")
     }
 
     private func turn() {
         guard !isTurning else { return }
         let startsOnBack = showsBack
+        let nextIndex = nextMetricIndex
         if reduceMotion {
             angle = startsOnBack ? 0 : 180
+            metricIndex = nextIndex
             return
         }
 
@@ -242,6 +240,9 @@ private struct TurningJar: View {
             for frame in Self.frameAngles.dropFirst() {
                 try? await Task.sleep(nanoseconds: 42_000_000)
                 angle = startsOnBack ? 180 - frame : frame
+                if frame > 90 {
+                    metricIndex = nextIndex
+                }
             }
         }
     }

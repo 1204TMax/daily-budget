@@ -143,6 +143,7 @@ class DataController: ObservableObject {
 
             while holdingDate <= Calendar.current.startOfDay(for: Date.now) {
                 let newTransaction = Transaction(context: container.viewContext)
+                newTransaction.createdAt = Date()
                 newTransaction.note = transaction.wrappedNote
                 newTransaction.category = transaction.category
                 newTransaction.amount = transaction.wrappedAmount
@@ -185,6 +186,7 @@ class DataController: ObservableObject {
 
         } else if Calendar.current.isDateInToday(transaction.nextTransactionDate) {
             let newTransaction = Transaction(context: container.viewContext)
+            newTransaction.createdAt = Date()
             newTransaction.note = transaction.wrappedNote
             newTransaction.category = transaction.category
             newTransaction.amount = transaction.wrappedAmount
@@ -238,6 +240,7 @@ class DataController: ObservableObject {
 
     func newTransaction(note: String, category: Category?, income: Bool, amount: Double, date: Date, repeatType: Int, repeatCoefficient: Int, delay _: Bool) -> Transaction {
         let transaction = Transaction(context: container.viewContext)
+        transaction.createdAt = Date()
 
         if note.trimmingCharacters(in: .whitespacesAndNewlines) == "" {
             transaction.note = category?.wrappedName ?? ""

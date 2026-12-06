@@ -79,6 +79,39 @@ struct ReceiptRecognizeResponse: Decodable {
             ? try container.decode(ReceiptTransactionType.self, forKey: .transactionType)
             : .expense
     }
+
+    /// Lets direct recognition reuse the server response shape without a JSON round trip.
+    init(
+        requestId: String,
+        captureId: String,
+        status: String,
+        reason: String? = nil,
+        amountCents: Int64? = nil,
+        categoryId: String? = nil,
+        bookId: String,
+        merchant: String? = nil,
+        note: String? = nil,
+        occurredAt: String? = nil,
+        dateSource: String? = nil,
+        model: String? = nil,
+        inputMode: String? = nil,
+        transactionType: ReceiptTransactionType = .expense
+    ) {
+        self.requestId = requestId
+        self.captureId = captureId
+        self.status = status
+        self.reason = reason
+        self.amountCents = amountCents
+        self.categoryId = categoryId
+        self.bookId = bookId
+        self.merchant = merchant
+        self.note = note
+        self.occurredAt = occurredAt
+        self.dateSource = dateSource
+        self.model = model
+        self.inputMode = inputMode
+        self.transactionType = transactionType
+    }
 }
 
 struct ValidatedReceipt {
@@ -94,6 +127,33 @@ struct ValidatedReceipt {
 struct ReceiptDeduplicationKey: Equatable {
     let identifier: String
     let usesBusinessReference: Bool
+}
+
+/// Which backend one capture uses, resolved before the screenshot is analyzed so a stored
+/// key always means the image never leaves the device.
+enum ReceiptCaptureRouting {
+    enum Resolution: Equatable {
+        case direct(apiKey: String)
+        case server
+        case keyUnavailable
+    }
+
+    /// A stored key switches to direct mode; a Keychain failure must not silently fall back
+    /// to the hub, because that would send the screenshot off-device unintentionally.
+    @MainActor
+    static func resolve() -> Resolution {
+        resolve(keyStore: .shared)
+    }
+
+    @MainActor
+    static func resolve(keyStore: RecognitionKeyStore) -> Resolution {
+        do {
+            if let key = try keyStore.key() { return .direct(apiKey: key) }
+            return .server
+        } catch {
+            return .keyUnavailable
+        }
+    }
 }
 
 enum ReceiptCaptureModelError: Error, LocalizedError {
@@ -129,7 +189,7 @@ enum ReceiptCaptureModel {
     private static let paymentLabelOnlyPattern = #"(?:商户订单编号|商户订单号|商户单号|商家单号|交易单号|支付订单号|支付单号|订单编号|订单号|交易流水号|支付流水号|流水号|merchant\s+order\s*(?:id|number|no\.?)|transaction\s*(?:id|number|no\.?)|payment\s*(?:id|number|no\.?)|order\s*(?:id|number|no\.?)|transaction\s+reference)\s*[:：#]?\s*$"#
     private static let followingLineReferencePattern = #"^\s*[:：#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{11,})\s*$"#
 
-    static let endpoint = URL(string: "https://hub.example.com/api/mobile/recognize")!
+    static let endpoint = URL(string: HubConfiguration.origin.absoluteString + "/api/mobile/recognize")!
 
     @MainActor
     static func uploadWithBadURLRecovery(
@@ -152,7 +212,7 @@ enum ReceiptCaptureModel {
         let knownDomains = [NSURLErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, "kCFErrorDomainCFNetwork"]
         let rawURLString = (error as NSError).userInfo[NSURLErrorFailingURLStringErrorKey] as? String
         let url = error.failingURL ?? rawURLString.flatMap { URL(string: $0) }
-        let matchesHub = url?.scheme == "https" && url?.host?.lowercased() == "hub.example.com"
+        let matchesHub = url?.scheme == "https" && url?.host?.lowercased() == HubConfiguration.host
         let scheme = url?.scheme ?? "missing"
         var metadata = [
             "timestamp": ISO8601DateFormatter().string(from: date),
@@ -567,7 +627,7 @@ private struct ReceiptServiceErrorPayload: Decodable {
 
 private func isAllowedReceiptURL(_ url: URL) -> Bool {
     guard url.scheme?.lowercased() == "https",
-          url.host?.lowercased() == "hub.example.com",
+          url.host?.lowercased() == HubConfiguration.host,
           url.user == nil,
           url.password == nil else { return false }
     return url.port == nil || url.port == 443
@@ -601,19 +661,42 @@ public final class ReceiptCapture {
     private init() {}
 
     public func capture(imageData: Data, capturedAt: Date = Date()) async -> ReceiptCaptureOutcome {
-        let token: String
-        do {
-            guard let current = try MobileSessionStore.shared.currentToken else {
-                return ReceiptCaptureOutcome(message: "尚未连接工作台，本次未记账。")
-            }
-            token = current
-        } catch {
-            return ReceiptCaptureOutcome(message: "读取安全凭证失败，本次未记账：\(error.localizedDescription)")
+        // Resolve the mode first: with a stored DeepSeek key the screenshot must not leave
+        // the device, so neither the hub session nor the synced 钱迹 ledger is required.
+        let directAPIKey: String?
+        switch ReceiptCaptureRouting.resolve() {
+        case .direct(let key):
+            directAPIKey = key
+        case .server:
+            directAPIKey = nil
+        case .keyUnavailable:
+            return ReceiptCaptureOutcome(message: "读取本机识别密钥失败，本次未记账。")
         }
 
-        guard let bookID = QianjiCategoryCatalog.shared.selectedBookID,
-              !bookID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return ReceiptCaptureOutcome(message: "请先选择并同步一个钱迹账本，本次未记账。")
+        let token: String?
+        if directAPIKey == nil {
+            do {
+            guard let current = try MobileSessionStore.shared.currentToken else {
+                // Standalone installs have no hub: point them at the direct-mode key page.
+                return ReceiptCaptureOutcome(message: "尚未连接工作台，也没有本机识别密钥；可在设置的「截图识别」里保存 DeepSeek 密钥，本次未记账。")
+            }
+                token = current
+            } catch {
+                return ReceiptCaptureOutcome(message: "读取安全凭证失败，本次未记账：\(error.localizedDescription)")
+            }
+        } else {
+            token = nil
+        }
+
+        let bookID: String
+        if directAPIKey == nil {
+            guard let selected = QianjiCategoryCatalog.shared.selectedBookID,
+                  !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return ReceiptCaptureOutcome(message: "请先选择并同步一个钱迹账本，本次未记账。")
+            }
+            bookID = selected
+        } else {
+            bookID = ReceiptDirectRecognition.localBookID
         }
 
         let analysisTask = Task.detached(priority: .userInitiated) {
@@ -653,13 +736,33 @@ public final class ReceiptCapture {
 
         let response: ReceiptRecognizeResponse
         do {
-            response = try await recognize(
-                imageDataURL: analysis.imageDataURL,
-                captureID: analysis.requestCaptureID,
-                bookID: bookID,
-                capturedAt: capturedAt,
-                bearerToken: token
-            )
+            if let directAPIKey {
+                // Direct mode books against the device's own flat category ledger; without
+                // usable local categories there is nothing to map the answer onto.
+                let localCategories = Self.localRecognitionCategories(in: context)
+                guard !localCategories.expense.isEmpty || !localCategories.income.isEmpty else {
+                    return ReceiptCaptureOutcome(message: "本机还没有可用的收支分类，请先添加分类后重试，本次未记账。")
+                }
+                response = try await ReceiptDirectRecognition.recognize(
+                    apiKey: directAPIKey,
+                    imageDataURL: analysis.imageDataURL,
+                    captureID: analysis.requestCaptureID,
+                    capturedAt: capturedAt,
+                    expenseCategories: localCategories.expense,
+                    incomeCategories: localCategories.income
+                )
+            } else {
+                guard let bearerToken = token else {
+                    return ReceiptCaptureOutcome(message: "尚未连接工作台，本次未记账。")
+                }
+                response = try await recognize(
+                    imageDataURL: analysis.imageDataURL,
+                    captureID: analysis.requestCaptureID,
+                    bookID: bookID,
+                    capturedAt: capturedAt,
+                    bearerToken: bearerToken
+                )
+            }
         } catch ReceiptServiceError.unauthorized {
             do {
                 try MobileSessionStore.shared.clear()
@@ -707,6 +810,9 @@ public final class ReceiptCapture {
                 return ReceiptCaptureOutcome(message: "截图识别已取消，本次未记账。")
             }
             return ReceiptCaptureOutcome(message: "连接工作台失败（\(error.code.rawValue)），本次未记账。")
+        } catch let error as ReceiptDirectError {
+            // Direct-mode failures never mention the API key.
+            return ReceiptCaptureOutcome(message: error.localizedDescription)
         } catch {
             return ReceiptCaptureOutcome(message: "截图识别未能完成，本次未记账。")
         }
@@ -742,7 +848,8 @@ public final class ReceiptCapture {
         guard !Task.isCancelled else {
             return ReceiptCaptureOutcome(message: "已取消，本次未记账。")
         }
-        guard QianjiCategoryCatalog.shared.selectedBookID == receipt.bookID else {
+        // Direct mode has no hub-synced book; server mode re-checks the book that was offered.
+        guard directAPIKey != nil || QianjiCategoryCatalog.shared.selectedBookID == receipt.bookID else {
             return ReceiptCaptureOutcome(message: "钱迹账本已切换，请重新截图处理；本次未记账。")
         }
 
@@ -786,7 +893,7 @@ public final class ReceiptCapture {
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://hub.example.com", forHTTPHeaderField: "Origin")
+        request.setValue(HubConfiguration.origin.absoluteString, forHTTPHeaderField: "Origin")
         request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
         let uploadBody = try JSONEncoder().encode(body)
 
@@ -891,6 +998,48 @@ public final class ReceiptCapture {
         return try context.performAndWait { try !context.fetch(request).isEmpty }
     }
 
+    /// The device's own flat category ledger, offered to the model in direct mode the same
+    /// way the hub offers its synced 钱迹 catalog (same name-length cap, IDs deduplicated).
+    private static func localRecognitionCategories(
+        in context: NSManagedObjectContext
+    ) -> (expense: [ReceiptDirectCategory], income: [ReceiptDirectCategory]) {
+        let request = NSFetchRequest<Category>(entityName: "Category")
+        request.sortDescriptors = [NSSortDescriptor(key: "dateCreated", ascending: true)]
+        let records = (try? context.performAndWait { try context.fetch(request) }) ?? []
+        var seenIDs = Set<UUID>()
+        var expense: [ReceiptDirectCategory] = []
+        var income: [ReceiptDirectCategory] = []
+        for record in records {
+            guard let id = record.id, seenIDs.insert(id).inserted else { continue }
+            let name = record.wrappedName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name.count <= 4_096 else { continue }
+            let isIncome = record.income
+            let entry = ReceiptDirectCategory(
+                id: id.uuidString,
+                bookId: ReceiptDirectRecognition.localBookID,
+                name: name,
+                parentId: nil,
+                type: isIncome ? 1 : 0
+            )
+            if isIncome {
+                income.append(entry)
+            } else {
+                expense.append(entry)
+            }
+        }
+        return (expense, income)
+    }
+
+    private static func localCategory(
+        for id: UUID,
+        in context: NSManagedObjectContext
+    ) throws -> Category? {
+        let request = NSFetchRequest<Category>(entityName: "Category")
+        request.fetchLimit = 1
+        request.predicate = NSPredicate(format: "id == %@", id as CVarArg)
+        return try context.performAndWait { try context.fetch(request).first }
+    }
+
     private enum SaveResult {
         case saved(categoryName: String)
         case duplicate
@@ -900,6 +1049,7 @@ public final class ReceiptCapture {
         case pendingLocalEdits
         case catalogUnavailable
         case categoryMismatch
+        case directCategoryUnavailable
         case dateUnavailable
         case contextNotMainQueue
 
@@ -911,6 +1061,8 @@ public final class ReceiptCapture {
                 return "钱迹分类目录已变化或不完整，本次未记账。"
             case .categoryMismatch:
                 return "本机分类与本次收支方向不一致，本次未记账。"
+            case .directCategoryUnavailable:
+                return "本机分类已变化，与识别结果不匹配，本次未记账。"
             case .dateUnavailable:
                 return "付款日期无效，本次未记账。"
             case .contextNotMainQueue:
@@ -942,19 +1094,41 @@ public final class ReceiptCapture {
         }
 
         do {
-            guard catalog.selectedBookID == receipt.bookID else {
+            guard receipt.bookID == ReceiptDirectRecognition.localBookID || catalog.selectedBookID == receipt.bookID else {
                 throw ReceiptCaptureSaveError.catalogUnavailable
             }
             let isIncome = receipt.transactionType.isIncome
-            guard let record = QianjiReceiptCategorySelection.select(
-                from: catalog.categories,
-                bookID: receipt.bookID,
-                categoryID: receipt.categoryID,
-                income: isIncome
-            ) else {
-                throw ReceiptCaptureSaveError.catalogUnavailable
+            let category: Category
+            if receipt.bookID == ReceiptDirectRecognition.localBookID {
+                // Direct mode: the model chose from the device's own category ledger,
+                // addressed by its local UUID instead of a 钱迹 mapping.
+                guard let rawID = receipt.categoryID,
+                      let localID = UUID(uuidString: rawID),
+                      let resolved = try Self.localCategory(for: localID, in: context) else {
+                    throw ReceiptCaptureSaveError.directCategoryUnavailable
+                }
+                category = !isIncome && QianjiFixedExpense.contains(resolved.wrappedName)
+                    ? try catalog.managedOtherExpenseCategory(context: context)
+                    : resolved
+            } else {
+                let record = QianjiReceiptCategorySelection.select(
+                    from: catalog.categories,
+                    bookID: receipt.bookID,
+                    categoryID: receipt.categoryID,
+                    income: isIncome
+                )
+                if let record {
+                    let matched = try catalog.managedCategory(for: record, context: context)
+                    category = !isIncome && QianjiFixedExpense.contains(matched.wrappedName)
+                        ? try catalog.managedOtherExpenseCategory(context: context)
+                        : matched
+                } else if let id = receipt.categoryID, !isIncome,
+                          catalog.record(bookID: receipt.bookID, categoryID: id)?.fixedExpenseName != nil {
+                    category = try catalog.managedOtherExpenseCategory(context: context)
+                } else {
+                    throw ReceiptCaptureSaveError.catalogUnavailable
+                }
             }
-            let category = try catalog.managedCategory(for: record, context: context)
             guard category.income == isIncome else { throw ReceiptCaptureSaveError.categoryMismatch }
 
             var calendar = Calendar(identifier: .gregorian)

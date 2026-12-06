@@ -3,7 +3,7 @@ import SwiftUI
 struct ReceiptCaptureSetupView: View {
     private let steps: [(title: String, detail: String)] = [
         ("添加“截屏”", "在 iPhone 的“快捷指令”App 中新建一个快捷指令，先添加系统动作“截屏”。"),
-        ("识别并记账", "添加本 App 的“识别付款截图并记账”动作，把上一步的截图作为输入。"),
+        ("识别并记账", "添加本 App 的“识别收支截图并记账”动作，把上一步的截图作为输入。"),
         ("显示结果通知", "添加“显示通知”动作，通知内容选择上一步返回的结果文字。"),
     ]
 
@@ -13,7 +13,7 @@ struct ReceiptCaptureSetupView: View {
                 Text("付款截图记账")
                     .font(.system(.title2, design: .rounded).weight(.semibold))
 
-                Text("先在快捷指令中按顺序添加以下动作。识别成功会自动写入本机账本；无法确认的信息会明确提示且不入账。")
+                Text("识别前要先连接工作台，或在“设置 > 截图识别”保存自己的 DeepSeek 密钥。先在快捷指令中按顺序添加以下动作。识别成功会自动写入本机账本；无法确认的信息会明确提示且不入账。")
                     .font(.system(.body, design: .rounded))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -55,7 +55,7 @@ struct ReceiptCaptureSetupView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                Text("使用快捷指令时，工作台会把付款截图转给 DeepSeek Flash，识别消费内容和金额。工作台只缓存识别结果。")
+                Text("使用快捷指令时，识别由 DeepSeek Flash 完成。默认经工作台转发，工作台只缓存识别结果；若已在“设置 > 截图识别”保存自己的 DeepSeek 密钥，识别改由本机直接请求 DeepSeek，截图不经过工作台。")
                     .font(.system(.caption, design: .rounded))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

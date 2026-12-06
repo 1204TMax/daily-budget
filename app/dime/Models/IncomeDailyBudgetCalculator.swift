@@ -1,35 +1,38 @@
 import Foundation
 
 /// An absent report contributes zero to the calculation until that app reports.
+/// Hub proceeds are already net of App Store refunds, so `refundCents` is the
+/// separately published refund amount for the same source day.
 public struct IncomeDailyIncomeSnapshot: Equatable {
     public let coWorkCents: Int64?
     public let duoCents: Int64?
     public let recordedIncomeCents: Int64
+    public let refundCents: Int64
 
     public init(
         coWorkCents: Int64? = nil,
         duoCents: Int64? = nil,
-        recordedIncomeCents: Int64 = 0
+        recordedIncomeCents: Int64 = 0,
+        refundCents: Int64 = 0
     ) {
         self.coWorkCents = coWorkCents
         self.duoCents = duoCents
         self.recordedIncomeCents = recordedIncomeCents
+        self.refundCents = refundCents
     }
 
+    /// Proceeds completeness only: a refund does not make a source day reportable.
     var isComplete: Bool { coWorkCents != nil && duoCents != nil }
 }
 
-/// A native income transaction dated on a budget day. Imported projections are
-/// passed with `isNativeTransaction == false` and do not enter the local total.
+/// A ledger income transaction dated on its budget day.
 public struct IncomeDailyRecordedIncomeEvent: Equatable {
     public let budgetDay: String
     public let amountCents: Int64
-    public let isNativeTransaction: Bool
 
-    public init(budgetDay: String, amountCents: Int64, isNativeTransaction: Bool = true) {
+    public init(budgetDay: String, amountCents: Int64) {
         self.budgetDay = budgetDay
         self.amountCents = amountCents
-        self.isNativeTransaction = isNativeTransaction
     }
 }
 
@@ -38,8 +41,39 @@ public enum IncomeDailyBudgetStatus: Equatable {
     case pending
 }
 
-/// All money values are integer cents. `monthlyFixedTargetCents` is the frozen
-/// target associated with this source day, not a value looked up again on replay.
+/// The rule parameters that changed over time. A nil start day applies the
+/// newest rule to every budget day, which is what a fresh install gets.
+public struct IncomeDailyBudgetRules: Equatable {
+    public let fixedDailyReserveCents: Int64
+    public let fixedDailyReserveStartDay: String?
+    public let netIncomeDepositStartDay: String?
+    public let negativeNetIncomeSplitStartDay: String?
+
+    public init(
+        fixedDailyReserveCents: Int64,
+        fixedDailyReserveStartDay: String?,
+        netIncomeDepositStartDay: String?,
+        negativeNetIncomeSplitStartDay: String?
+    ) {
+        self.fixedDailyReserveCents = fixedDailyReserveCents
+        self.fixedDailyReserveStartDay = fixedDailyReserveStartDay
+        self.netIncomeDepositStartDay = netIncomeDepositStartDay
+        self.negativeNetIncomeSplitStartDay = negativeNetIncomeSplitStartDay
+    }
+
+    /// The rules set in BudgetConfiguration.swift.
+    public static var configured: IncomeDailyBudgetRules {
+        IncomeDailyBudgetRules(
+            fixedDailyReserveCents: BudgetConfiguration.fixedDailyReserveCents,
+            fixedDailyReserveStartDay: BudgetConfiguration.fixedDailyReserveStartDay,
+            netIncomeDepositStartDay: BudgetConfiguration.netIncomeDepositStartDay,
+            negativeNetIncomeSplitStartDay: BudgetConfiguration.negativeNetIncomeSplitStartDay
+        )
+    }
+}
+
+/// All money values are integer cents. `monthlyFixedTargetCents` preserves the
+/// source day's frozen target for budget days before the fixed daily reserve.
 public struct IncomeDailyBudgetInput: Equatable {
     public let budgetDay: String
     public let sourceDay: String
@@ -67,7 +101,10 @@ public struct IncomeDailyBudgetDayResult: Equatable {
     public let sourceDay: String
     public let incomeStatus: IncomeDailyBudgetStatus
     public let budgetStatus: IncomeDailyBudgetStatus
+    /// Net income shown to the user: app proceeds (already refund-adjusted) plus local income.
     public let grossIncomeCents: Int64
+    /// Customer refunds reported by Hub for this source day.
+    public let refundCents: Int64
     public let dailyFixedTargetCents: Int64
     public let depositCents: Int64?
     public let fixedReserveCents: Int64?
@@ -84,6 +121,9 @@ public struct IncomeDailyBudgetDayResult: Equatable {
     public let todayOverspendCents: Int64?
     public let availableBufferBeforeOverspendCents: Int64?
     public let uncoveredOverspendCents: Int64?
+    /// The rule flags picked for this budget day when it was calculated.
+    public let usesNetIncomeForDeposit: Bool
+    public let splitsNegativeNetIncome: Bool
 }
 
 public struct IncomeDailyBudgetResult: Equatable {
@@ -114,6 +154,65 @@ public struct IncomeDailyBudgetResult: Equatable {
     }
 }
 
+struct IncomeBudgetExpenseTotals {
+    private(set) var livingCentsByDay: [String: Int64] = [:]
+    private(set) var totalSpentCents: Int64 = 0
+    private(set) var fixedPaidFromReserveByMonth: [String: Int64] = [:]
+    private(set) var otherSpentByDay: [String: Int64] = [:]
+
+    mutating func recordExpense(
+        cents: Int64,
+        budgetDay: String,
+        recordedDay: String?,
+        isFixed: Bool,
+        excludedFromLiving: Bool,
+        rules: IncomeDailyBudgetRules = .configured
+    ) throws {
+        let operation = "adding actual expenses"
+        totalSpentCents = try IncomeDailyBudgetCalculator.checkedAdd(totalSpentCents, cents, operation: operation)
+
+        if !excludedFromLiving && !Self.excludesFromLiving(isFixed: isFixed, recordedDay: recordedDay, rules: rules) {
+            livingCentsByDay[budgetDay] = try IncomeDailyBudgetCalculator.checkedAdd(
+                livingCentsByDay[budgetDay, default: 0], cents, operation: operation
+            )
+        } else if isFixed {
+            let month = String(budgetDay.prefix(7))
+            fixedPaidFromReserveByMonth[month] = try IncomeDailyBudgetCalculator.checkedAdd(
+                fixedPaidFromReserveByMonth[month, default: 0], cents, operation: operation
+            )
+        } else {
+            otherSpentByDay[budgetDay] = try IncomeDailyBudgetCalculator.checkedAdd(
+                otherSpentByDay[budgetDay, default: 0], cents, operation: operation
+            )
+        }
+    }
+
+    static func excludesFromLiving(
+        isFixed: Bool,
+        recordedDay: String?,
+        rules: IncomeDailyBudgetRules = .configured
+    ) -> Bool {
+        guard isFixed, let recordedDay else { return false }
+        return IncomeDailyBudgetCalculator.usesFixedDailyReserve(on: recordedDay, rules: rules)
+    }
+}
+
+struct IncomeBudgetReconciliation {
+    let incomeCents: Int64
+    let spentCents: Int64
+    let remainingCents: Int64
+    let depositCents: Int64
+    let fixedBalanceCents: Int64
+    /// Fixed bills charged to the reserve, before any month-end transfer.
+    let fixedPaidCents: Int64
+    /// Month-end transfers from the deposit balance that cover closed months' fixed shortfalls.
+    let monthCloseTransferCents: Int64
+    let currentMonthFixedReserveCents: Int64
+    let currentMonthFixedBalanceCents: Int64
+    let savedCents: Int64
+    let todaySavedCents: Int64
+}
+
 public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
     case invalidDay(String)
     case invalidDateRange
@@ -123,6 +222,7 @@ public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
     case sourceDayMismatch(budgetDay: String, supplied: String, expected: String)
     case negativeOpeningBuffer(Int64)
     case negativeRecordedIncome(day: String, cents: Int64)
+    case negativeRefund(day: String, cents: Int64)
     case negativeEligibleExpense(day: String, cents: Int64)
     case negativeFixedTarget(day: String, cents: Int64)
     case invalidCalendarMonth(String)
@@ -146,6 +246,8 @@ public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
             return "Opening buffer must be non-negative; received \(cents) cents."
         case .negativeRecordedIncome(let day, let cents):
             return "Recorded income for \(day) must be non-negative; received \(cents) cents."
+        case .negativeRefund(let day, let cents):
+            return "App Store refunds for \(day) must be non-negative; received \(cents) cents."
         case .negativeEligibleExpense(let day, let cents):
             return "Eligible expense for \(day) must be non-negative; received \(cents) cents."
         case .negativeFixedTarget(let day, let cents):
@@ -163,7 +265,129 @@ public enum IncomeDailyBudgetCalculatorError: Error, Equatable, LocalizedError {
 /// intervening day is the evening settlement day. Callers should pass every day
 /// in the range, including days without a published report.
 public enum IncomeDailyBudgetCalculator {
-    /// Aggregates native income by its own budget date, then assigns that amount
+    static func reconcile(_ result: IncomeDailyBudgetResult, expenses: IncomeBudgetExpenseTotals) throws -> IncomeBudgetReconciliation? {
+        var income: Int64 = 0
+        var deposits: Int64 = 0
+        var fixedReserves: Int64 = 0
+        var fixedReservesByMonth: [String: Int64] = [:]
+        var currentMonthReserves: Int64 = 0
+        let currentMonth = String(result.throughBudgetDay.prefix(7))
+        let operation = "reconciling cumulative income and spending"
+
+        for day in result.days {
+            guard let deposit = day.depositCents, let reserve = day.fixedReserveCents else { return nil }
+            income = try checkedAdd(income, day.grossIncomeCents, operation: operation)
+            deposits = try checkedAdd(deposits, deposit, operation: operation)
+            fixedReserves = try checkedAdd(fixedReserves, reserve, operation: operation)
+            let month = String(day.budgetDay.prefix(7))
+            fixedReservesByMonth[month] = try checkedAdd(
+                fixedReservesByMonth[month, default: 0], reserve, operation: operation
+            )
+            if day.budgetDay.hasPrefix(currentMonth) {
+                currentMonthReserves = try checkedAdd(currentMonthReserves, reserve, operation: operation)
+            }
+        }
+        guard let livingSaved = result.savedLivingThroughTodayCents, let todayRemaining = result.today.todayRemainingCents else {
+            return nil
+        }
+        let fixedPaid = try expenses.fixedPaidFromReserveByMonth.values.reduce(0) {
+            try checkedAdd($0, $1, operation: operation)
+        }
+        let otherSpent = try expenses.otherSpentByDay.values.reduce(0) {
+            try checkedAdd($0, $1, operation: operation)
+        }
+        let saved = try checkedSubtract(livingSaved, otherSpent, operation: operation)
+        let todaySaved = try checkedSubtract(
+            todayRemaining, expenses.otherSpentByDay[result.throughBudgetDay, default: 0], operation: operation
+        )
+        // A month closes once its last budget day has passed. Its fixed shortfall is covered
+        // from the deposit balance, limited by what the deposit holds, so the next month
+        // starts with only its own funding. Backdated bills only enlarge the recomputed transfer.
+        var monthCloseTransfers: Int64 = 0
+        var depositBalance = deposits
+        let closedMonths = Set(fixedReservesByMonth.keys)
+            .union(expenses.fixedPaidFromReserveByMonth.keys)
+            .filter { $0 < currentMonth }
+            .sorted()
+        for month in closedMonths {
+            let shortfall = try checkedSubtract(
+                expenses.fixedPaidFromReserveByMonth[month, default: 0],
+                fixedReservesByMonth[month, default: 0],
+                operation: operation
+            )
+            guard shortfall > 0, depositBalance > 0 else { continue }
+            let transfer = min(shortfall, depositBalance)
+            monthCloseTransfers = try checkedAdd(monthCloseTransfers, transfer, operation: operation)
+            depositBalance = try checkedSubtract(depositBalance, transfer, operation: operation)
+        }
+        let fundedReserves = try checkedAdd(fixedReserves, monthCloseTransfers, operation: operation)
+        return try IncomeBudgetReconciliation(
+            incomeCents: income,
+            spentCents: expenses.totalSpentCents,
+            remainingCents: checkedSubtract(income, expenses.totalSpentCents, operation: operation),
+            depositCents: depositBalance,
+            fixedBalanceCents: checkedSubtract(fundedReserves, fixedPaid, operation: operation),
+            fixedPaidCents: fixedPaid,
+            monthCloseTransferCents: monthCloseTransfers,
+            currentMonthFixedReserveCents: currentMonthReserves,
+            currentMonthFixedBalanceCents: checkedSubtract(
+                currentMonthReserves, expenses.fixedPaidFromReserveByMonth[currentMonth, default: 0], operation: operation
+            ),
+            savedCents: saved,
+            todaySavedCents: min(todaySaved, saved)
+        )
+    }
+
+    /// A nil start day also covers the days before the rule was introduced.
+    private static func applies(from startDay: String?, on budgetDay: String) -> Bool {
+        guard let startDay else { return true }
+        return budgetDay >= startDay
+    }
+
+    static func usesNetIncomeForDeposit(
+        on budgetDay: String,
+        rules: IncomeDailyBudgetRules = .configured
+    ) -> Bool {
+        applies(from: rules.netIncomeDepositStartDay, on: budgetDay)
+    }
+
+    static func splitsNegativeNetIncome(
+        on budgetDay: String,
+        rules: IncomeDailyBudgetRules = .configured
+    ) -> Bool {
+        applies(from: rules.negativeNetIncomeSplitStartDay, on: budgetDay)
+    }
+
+    static func usesFixedDailyReserve(
+        on budgetDay: String,
+        rules: IncomeDailyBudgetRules = .configured
+    ) -> Bool {
+        applies(from: rules.fixedDailyReserveStartDay, on: budgetDay)
+    }
+
+    /// The fixed costs targeted for the month of `budgetDay` under the daily reserve, or
+    /// nil for a day that still follows the monthly target.
+    static func fixedMonthlyTargetCents(
+        on budgetDay: String,
+        calendar: Calendar,
+        rules: IncomeDailyBudgetRules = .configured
+    ) throws -> Int64? {
+        guard usesFixedDailyReserve(on: budgetDay, rules: rules) else { return nil }
+        guard rules.fixedDailyReserveCents >= 0 else {
+            throw IncomeDailyBudgetCalculatorError.negativeFixedTarget(day: budgetDay, cents: rules.fixedDailyReserveCents)
+        }
+        guard let date = date(for: budgetDay, calendar: calendar),
+              let days = calendar.range(of: .day, in: .month, for: date) else {
+            throw IncomeDailyBudgetCalculatorError.invalidCalendarMonth(budgetDay)
+        }
+        let (target, overflow) = rules.fixedDailyReserveCents.multipliedReportingOverflow(by: Int64(days.count))
+        guard !overflow else {
+            throw IncomeDailyBudgetCalculatorError.arithmeticOverflow("sizing the monthly fixed target")
+        }
+        return target
+    }
+
+    /// Aggregates ledger income by its own budget date, then assigns that amount
     /// to the same budget day's actual Hub source period (two Beijing days earlier).
     /// Rebuilding this map from current transactions makes edits and deletions idempotent.
     public static func recordedIncomeBySourceDay(
@@ -183,7 +407,7 @@ public enum IncomeDailyBudgetCalculator {
         }
 
         var totals: [String: Int64] = [:]
-        for event in events where event.isNativeTransaction {
+        for event in events {
             guard let budgetDate = date(for: event.budgetDay, calendar: calendar) else {
                 throw IncomeDailyBudgetCalculatorError.invalidDay(event.budgetDay)
             }
@@ -213,10 +437,19 @@ public enum IncomeDailyBudgetCalculator {
         openingBufferCents: Int64,
         openingFixedFundingCents: Int64?,
         throughBudgetDay: String,
-        calendar: Calendar
+        calendar: Calendar,
+        rules: IncomeDailyBudgetRules = .configured
     ) throws -> IncomeDailyBudgetResult {
         guard openingBufferCents >= 0 else {
             throw IncomeDailyBudgetCalculatorError.negativeOpeningBuffer(openingBufferCents)
+        }
+        guard rules.fixedDailyReserveCents >= 0 else {
+            throw IncomeDailyBudgetCalculatorError.negativeFixedTarget(day: switchBudgetDay, cents: rules.fixedDailyReserveCents)
+        }
+        for startDay in [rules.fixedDailyReserveStartDay, rules.netIncomeDepositStartDay, rules.negativeNetIncomeSplitStartDay].compactMap({ $0 }) {
+            guard date(for: startDay, calendar: calendar) != nil else {
+                throw IncomeDailyBudgetCalculatorError.invalidDay(startDay)
+            }
         }
         guard let firstDate = date(for: switchBudgetDay, calendar: calendar) else {
             throw IncomeDailyBudgetCalculatorError.invalidDay(switchBudgetDay)
@@ -275,6 +508,12 @@ public enum IncomeDailyBudgetCalculator {
                     cents: input.income.recordedIncomeCents
                 )
             }
+            guard input.income.refundCents >= 0 else {
+                throw IncomeDailyBudgetCalculatorError.negativeRefund(
+                    day: input.budgetDay,
+                    cents: input.income.refundCents
+                )
+            }
             guard inputByDay[input.budgetDay] == nil else {
                 throw IncomeDailyBudgetCalculatorError.duplicateBudgetDay(input.budgetDay)
             }
@@ -313,7 +552,8 @@ public enum IncomeDailyBudgetCalculator {
             if budgetMonth != switchBudgetMonth && fixedFundedByBudgetMonth[budgetMonth] == nil {
                 fixedFundedByBudgetMonth[budgetMonth] = 0
             }
-            let fixedDayTarget = try dailyFixedTarget(
+            let hasFixedDailyReserve = usesFixedDailyReserve(on: budgetDay, rules: rules)
+            let fixedDayTarget = hasFixedDailyReserve ? rules.fixedDailyReserveCents : try dailyFixedTarget(
                 monthlyTarget: input.monthlyFixedTargetCents,
                 budgetDate: budgetDate,
                 budgetDay: budgetDay,
@@ -331,31 +571,48 @@ public enum IncomeDailyBudgetCalculator {
                 input.income.recordedIncomeCents,
                 operation: "adding local recorded income"
             )
-            let allocatableIncome = max(0, grossIncome)
-            let deposit = allocatableIncome / 2
-            let remainder = try checkedSubtract(
-                allocatableIncome,
+            let depositsFromNetIncome = usesNetIncomeForDeposit(on: budgetDay, rules: rules)
+            let splitsNegativeIncome = splitsNegativeNetIncome(on: budgetDay, rules: rules)
+            let depositBase = depositsFromNetIncome
+                ? grossIncome
+                : try checkedAdd(
+                    grossIncome,
+                    input.income.refundCents,
+                    operation: "replaying the legacy deposit calculation"
+                )
+            // Hub proceeds already include the developer's share of any refund.
+            // A signed split lets the deposit balance absorb half even when net income is negative.
+            let deposit = splitsNegativeIncome
+                ? depositBase / 2
+                : max(0, depositBase) / 2
+            let afterDeposit = try checkedSubtract(
+                grossIncome,
                 deposit,
-                operation: "subtracting deposit allocation"
+                operation: "subtracting deposit allocation from net income"
             )
             let fixedReserve: Int64?
             let livingBudget: Int64?
             let budgetStatus: IncomeDailyBudgetStatus
 
-            if fixedDayTarget == 0 {
-                fixedReserve = 0
-                livingBudget = remainder
-                budgetStatus = .ready
+            if hasFixedDailyReserve || fixedDayTarget == 0 {
+                fixedReserve = fixedDayTarget
             } else if let alreadyFunded = fixedFundedByBudgetMonth[budgetMonth] {
                 let targetRemainder = input.monthlyFixedTargetCents > alreadyFunded
                     ? input.monthlyFixedTargetCents - alreadyFunded
                     : 0
-                let contribution = min(fixedDayTarget, targetRemainder)
-                fixedReserve = contribution
-                livingBudget = try checkedSubtract(remainder, contribution, operation: "allocating the remaining amount to living expenses")
-                budgetStatus = .ready
+                fixedReserve = min(fixedDayTarget, targetRemainder)
             } else {
                 fixedReserve = nil
+            }
+
+            if let fixedReserve {
+                livingBudget = try checkedSubtract(
+                    afterDeposit,
+                    fixedReserve,
+                    operation: "allocating the remaining amount to living expenses"
+                )
+                budgetStatus = .ready
+            } else {
                 livingBudget = nil
                 budgetStatus = .pending
             }
@@ -419,6 +676,7 @@ public enum IncomeDailyBudgetCalculator {
                 incomeStatus: input.income.isComplete ? .ready : .pending,
                 budgetStatus: budgetStatus,
                 grossIncomeCents: grossIncome,
+                refundCents: input.income.refundCents,
                 dailyFixedTargetCents: fixedDayTarget,
                 depositCents: deposit,
                 fixedReserveCents: fixedReserve,
@@ -431,7 +689,9 @@ public enum IncomeDailyBudgetCalculator {
                 todayUnspentLivingCents: todayUnspent,
                 todayOverspendCents: todayOverspend,
                 availableBufferBeforeOverspendCents: bufferBeforeOverspend,
-                uncoveredOverspendCents: uncoveredOverspend
+                uncoveredOverspendCents: uncoveredOverspend,
+                usesNetIncomeForDeposit: depositsFromNetIncome,
+                splitsNegativeNetIncome: splitsNegativeIncome
             ))
 
         }
@@ -485,7 +745,7 @@ public enum IncomeDailyBudgetCalculator {
         return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 
-    private static func checkedAdd(_ lhs: Int64, _ rhs: Int64, operation: String) throws -> Int64 {
+    fileprivate static func checkedAdd(_ lhs: Int64, _ rhs: Int64, operation: String) throws -> Int64 {
         let value = lhs.addingReportingOverflow(rhs)
         guard !value.overflow else {
             throw IncomeDailyBudgetCalculatorError.arithmeticOverflow(operation)

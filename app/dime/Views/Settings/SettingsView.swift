@@ -339,6 +339,12 @@ struct SettingsView: View {
                   optionalText: "工作台每日同步")
               }
 
+              NavigationLink(destination: SettingsRecognitionView()) {
+                SettingsRowView(
+                  systemImage: "camera.viewfinder", title: "截图识别", colour: 115,
+                  optionalText: "直连 DeepSeek")
+              }
+
               SettingsRowView(
                 systemImage: "externaldrive.fill", title: "账单存储", colour: 111,
                 optionalText: "保存在本机")

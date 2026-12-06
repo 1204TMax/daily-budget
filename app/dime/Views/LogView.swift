@@ -1329,11 +1329,18 @@ struct SingleTransactionView: View {
         }
         .animation(.easeInOut, value: deletePopup)
         .simultaneousGesture(
-            DragGesture()
+            // A zero-distance drag would claim every touch in the row and stop the
+            // enclosing ScrollView from panning; requiring a little movement lets
+            // vertical scrolling win while still enabling the swipe-to-delete drag.
+            DragGesture(minimumDistance: 20)
                 .updating($isDragging, body: { _, state, _ in
                     state = true
                 })
                 .onChanged { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) else {
+                        return
+                    }
+
                     if value.translation.width < 0 {
                         withAnimation {
                             offset = value.translation.width
@@ -1364,6 +1371,8 @@ struct SingleTransactionView: View {
 //                                    transactionManager.toDelete = transaction
 //                                    transactionManager.deletionType = .instant
                                 }
+                                // The toast defers save(), so didSave has not fired yet.
+                                DailyBudgetStore.shared.refresh()
                             }
                         }
 
@@ -1522,6 +1531,8 @@ struct DeleteTransactionAlert: View {
                             moc.delete(unwrappedToDelete)
                             transactionManager.showToast = true
                         }
+                        // The toast defers save(), so didSave has not fired yet.
+                        DailyBudgetStore.shared.refresh()
                     }
                 } label: {
                     DeleteButton(text: stopRecurring ? "Confirm" : "Delete", red: true)

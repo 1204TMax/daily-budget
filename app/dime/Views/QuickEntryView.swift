@@ -15,6 +15,8 @@ struct QuickEntryView: View {
     var onRequestSync: (() -> Void)?
 
     @State private var income = false
+    @State private var expenseGroup: ExpenseGroup = .living
+    @State private var selectedFixedExpense: String?
     @State private var selectedCategoryID: String?
     @State private var categoryPath: [QianjiCategoryRecord] = []
     @State private var amount = QuickEntryAmountInput()
@@ -48,17 +50,31 @@ struct QuickEntryView: View {
     }
 
     private var currentRoots: [QianjiCategoryRecord] {
-        catalog.roots(income: income)
+        entryCategories(catalog.roots(income: income))
     }
 
     private var visibleCategories: [QianjiCategoryRecord] {
         guard let parent = categoryPath.last else { return currentRoots }
-        return catalog.children(of: parent).filter { $0.income == income }
+        return entryCategories(catalog.children(of: parent))
+    }
+
+    private func entryCategories(_ categories: [QianjiCategoryRecord]) -> [QianjiCategoryRecord] {
+        guard !income else { return categories }
+        return categories.flatMap { category in
+            if category.fixedExpenseName != nil {
+                return entryCategories(catalog.children(of: category))
+            }
+            return [category]
+        }
+    }
+
+    private var isFixedExpense: Bool {
+        !income && expenseGroup == .fixed
     }
 
     private var selectedCategory: QianjiCategoryRecord? {
         guard let selectedCategoryID else { return nil }
-        return catalog.categories.first { $0.id == selectedCategoryID }
+        return catalog.categories.first { $0.id == selectedCategoryID && $0.fixedExpenseName == nil }
     }
 
     private var rootFingerprint: String {
@@ -66,7 +82,7 @@ struct QuickEntryView: View {
     }
 
     private var categoryFingerprint: String {
-        catalog.categories.map(\.id).joined(separator: "|")
+        catalog.categories.map { "\($0.id):\($0.name)" }.joined(separator: "|")
     }
 
     private var bookTitle: String {
@@ -105,6 +121,10 @@ struct QuickEntryView: View {
                     .fill(Color(uiColor: .separator).opacity(0.55))
                     .frame(height: 0.5)
 
+                if !income {
+                    expenseGroups
+                }
+
                 categoryGrid
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -136,6 +156,8 @@ struct QuickEntryView: View {
             selectDefaultCategoryIfNeeded()
         }
         .onChange(of: income) { _ in
+            expenseGroup = .living
+            selectedFixedExpense = nil
             categoryPath.removeAll()
             selectedCategoryID = nil
             selectDefaultCategoryIfNeeded()
@@ -145,6 +167,7 @@ struct QuickEntryView: View {
         }
         .onChange(of: categoryFingerprint) { _ in
             if selectedCategory?.income != income {
+                categoryPath.removeAll()
                 selectedCategoryID = nil
                 selectDefaultCategoryIfNeeded()
             }
@@ -251,15 +274,49 @@ struct QuickEntryView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    private var expenseGroups: some View {
+        HStack(spacing: 4) {
+            expenseGroupButton("生活", group: .living)
+            expenseGroupButton("固定开销", group: .fixed)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func expenseGroupButton(_ title: String, group: ExpenseGroup) -> some View {
+        let isSelected = expenseGroup == group
+        return Button {
+            guard expenseGroup != group else { return }
+            expenseGroup = group
+            selectedFixedExpense = nil
+        } label: {
+            Text(title)
+                .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                .foregroundColor(isSelected ? tint : Color(uiColor: .secondaryLabel))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background {
+                    if isSelected {
+                        Capsule().fill(tint.opacity(0.1))
+                    }
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
     private var categoryGrid: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 6) {
-                if hubClient.categorySyncError != nil
-                    || (hubClient.isSyncingCategories && !visibleCategories.isEmpty) {
+                if !isFixedExpense && (hubClient.categorySyncError != nil
+                    || (hubClient.isSyncingCategories && !visibleCategories.isEmpty)) {
                     categorySyncStatus
                 }
 
-                if let parent = categoryPath.last {
+                if !isFixedExpense, let parent = categoryPath.last {
                     Button {
                         categoryPath.removeLast()
                         selectedCategoryID = parent.id
@@ -281,15 +338,23 @@ struct QuickEntryView: View {
                     .padding(.horizontal, 12)
                 }
 
-                if visibleCategories.isEmpty {
+                if !isFixedExpense && visibleCategories.isEmpty {
                     emptyCategories
                 } else {
                     LazyVGrid(
                         columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 2), count: 5),
                         spacing: 8
                     ) {
-                        ForEach(visibleCategories, id: \.id) { category in
-                            categoryCell(category)
+                        if isFixedExpense {
+                            ForEach(QianjiFixedExpense.categoryNames, id: \.self) { name in
+                                categoryCell(name: name, isSelected: selectedFixedExpense == name) {
+                                    selectedFixedExpense = name
+                                }
+                            }
+                        } else {
+                            ForEach(visibleCategories, id: \.id) { category in
+                                categoryCell(category)
+                            }
                         }
                     }
                     .padding(.horizontal, 10)
@@ -373,17 +438,24 @@ struct QuickEntryView: View {
     }
 
     private func categoryCell(_ category: QianjiCategoryRecord) -> some View {
-        let isSelected = selectedCategoryID == category.id
-        let childrenExist = catalog.children(of: category).contains { $0.income == income }
-
-        return Button {
+        let childrenExist = !entryCategories(catalog.children(of: category)).isEmpty
+        return categoryCell(name: category.name, isSelected: selectedCategoryID == category.id, childrenExist: childrenExist) {
             selectedCategoryID = category.id
             if childrenExist { categoryPath.append(category) }
-        } label: {
-            VStack(spacing: 3) {
-                CategoryBadge(name: category.name, isSelected: isSelected, tint: tint)
+        }
+    }
 
-                Text(category.name)
+    private func categoryCell(
+        name: String,
+        isSelected: Bool,
+        childrenExist: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                CategoryBadge(name: name, isSelected: isSelected, tint: tint)
+
+                Text(name)
                     .font(.system(size: 13, weight: isSelected ? .medium : .regular, design: .rounded))
                     .foregroundColor(isSelected ? tint : Color(uiColor: .secondaryLabel))
                     .lineLimit(1)
@@ -394,7 +466,7 @@ struct QuickEntryView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(category.name)
+        .accessibilityLabel(name)
         .accessibilityValue(isSelected ? "已选中" : (childrenExist ? "含有下级分类" : ""))
         .accessibilityHint(childrenExist ? "双击展开下级分类" : "双击选择分类")
     }
@@ -563,8 +635,8 @@ struct QuickEntryView: View {
             presentAlert(title: "金额无效", message: "请输入大于 0 的金额，单笔金额不能超过 1,000 万元。")
             return
         }
-        guard let sourceCategory = selectedCategory, sourceCategory.income == income else {
-            presentAlert(title: "请选择分类", message: "请从当前账本已同步的分类中选择一项。")
+        guard isFixedExpense ? selectedFixedExpense != nil : selectedCategory?.income == income else {
+            presentAlert(title: "请选择分类", message: "请先选择这笔账单的分类。")
             return
         }
         guard !context.hasChanges else {
@@ -576,15 +648,26 @@ struct QuickEntryView: View {
         defer { isSaving = false }
 
         do {
-            let managedCategory = try catalog.managedCategory(for: sourceCategory, context: context)
+            let managedCategory: Category
+            let categoryName: String
+            if isFixedExpense, let selectedFixedExpense {
+                managedCategory = try catalog.managedFixedExpenseCategory(named: selectedFixedExpense, context: context)
+                categoryName = selectedFixedExpense
+            } else if let sourceCategory = selectedCategory {
+                managedCategory = try catalog.managedCategory(for: sourceCategory, context: context)
+                categoryName = sourceCategory.name
+            } else {
+                return
+            }
             let transaction = Transaction(context: context)
             let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-            transaction.note = trimmedNote.isEmpty ? sourceCategory.name : trimmedNote
+            transaction.note = trimmedNote.isEmpty ? categoryName : trimmedNote
             transaction.category = managedCategory
             transaction.income = income
             transaction.amount = Double(cents) / 100
             transaction.id = UUID()
             transaction.date = date
+            transaction.createdAt = Date()
 
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = beijingTimeZone
@@ -635,8 +718,9 @@ struct QuickEntryView: View {
                     List(catalog.books, id: \.id) { book in
                         Button {
                             if catalog.selectBook(id: book.id) {
+                                selectedFixedExpense = nil
                                 categoryPath.removeAll()
-                                selectedCategoryID = catalog.roots(income: income).first?.id
+                                selectedCategoryID = currentRoots.first?.id
                             }
                             showBookPicker = false
                         } label: {
@@ -717,6 +801,11 @@ struct QuickEntryView: View {
         alertMessage = message
         showingAlert = true
     }
+}
+
+private enum ExpenseGroup: Equatable {
+    case living
+    case fixed
 }
 
 private enum EntryMode: Equatable {

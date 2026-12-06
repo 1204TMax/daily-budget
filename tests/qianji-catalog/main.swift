@@ -61,14 +61,31 @@ check(category("z", type: nil).income == nil, "unknown type is not guessed")
 
 let receiptCategories = [
     category("food", book: "book-a", name: "餐饮", type: 0, order: 1),
+    category("mortgage", book: "book-a", name: "Rent", type: 0, order: 4),
+    category("car-loan", book: "book-a", name: "车贷", parent: "food", type: 0, order: 5),
     category("expense-other", book: "book-a", name: "其它", type: 0, order: 8),
     category("salary", book: "book-a", name: "工资", type: 1, order: 2),
+    category("income-housing", book: "book-a", name: "住房", type: 1, order: 3),
     category("income-other", book: "book-a", name: "其他", type: 1, order: 9),
     category("book-b-other", book: "book-b", name: "其他", type: 1, order: 1)
 ]
 check(
     QianjiReceiptCategorySelection.select(from: receiptCategories, bookID: "book-a", categoryID: "salary", income: true)?.id == "salary",
     "a matching income category is preferred"
+)
+check(QianjiFixedExpense.categoryNames == ["话费网费", "住房", "车贷", "社保", "水电煤"], "fixed group contains the five requested categories in order")
+check(QianjiFixedExpense.categoryName(for: " RENT ") == "住房", "old Rent category is an exact alias of 住房")
+check(QianjiFixedExpense.categoryName(for: "Utilities") == "水电煤", "old Utilities category is an exact alias of 水电煤")
+check(!QianjiFixedExpense.contains("住房装修"), "similarly named categories stay individual")
+for fixedID in ["mortgage", "car-loan"] {
+    check(
+        QianjiReceiptCategorySelection.select(from: receiptCategories, bookID: "book-a", categoryID: fixedID, income: false)?.id == "expense-other",
+        "a fixed expense (including a nested record or legacy alias) is routed to the expense catchall"
+    )
+}
+check(
+    QianjiReceiptCategorySelection.select(from: receiptCategories, bookID: "book-a", categoryID: "income-housing", income: true)?.id == "income-housing",
+    "the same name does not change an income category"
 )
 check(
     QianjiReceiptCategorySelection.select(from: receiptCategories, bookID: "book-a", categoryID: "salary", income: false)?.id == "expense-other",

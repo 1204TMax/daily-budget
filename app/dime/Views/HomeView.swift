@@ -41,6 +41,7 @@ struct HomeView: View {
     @EnvironmentObject var dataController: DataController
 
     @State var currentTab = "Today"
+    @State private var showsExpenseAnalysis = false
 
     var topEdge: CGFloat
     var bottomEdge: CGFloat
@@ -69,22 +70,22 @@ struct HomeView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $currentTab) {
-                DailyAllowanceView(
-                    topEdge: topEdge, bottomEdge: bottomEdge,
-                    onShowLog: { currentTab = "Log" },
-                    onShowInsights: { currentTab = "Insights" }
-                )
-                .ignoresSafeArea(.all)
+                NavigationView {
+                    DailyAllowanceView(
+                        topEdge: topEdge, bottomEdge: bottomEdge,
+                        onShowLog: { currentTab = "Log" },
+                        showsExpenseAnalysis: $showsExpenseAnalysis
+                    )
+                    .ignoresSafeArea(.all)
+                    .navigationBarHidden(true)
+                }
+                .navigationViewStyle(.stack)
                 .tag("Today")
 
                 LogView(topEdge: topEdge, bottomEdge: bottomEdge, launchSearch: launchSearch)
                     .ignoresSafeArea(.all)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .tag("Log")
-
-                InsightsView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .tag("Insights")
 
                 BudgetView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,6 +101,9 @@ struct HomeView: View {
 
             CustomTabBar(currentTab: $currentTab, topEdge: topEdge, bottomEdge: bottomEdge, counter: $counter, launchAdd: launchAdd)
                 .offset(y: tabBarManager.hideTab ? (70 + bottomEdge) : 0)
+                .opacity(showsExpenseAnalysis ? 0 : 1)
+                .allowsHitTesting(!showsExpenseAnalysis)
+                .accessibilityHidden(showsExpenseAnalysis)
 
             if showPopup {
                 Rectangle()
@@ -141,11 +145,16 @@ struct HomeView: View {
             withAnimation(.easeInOut(duration: 0.5)) {
                 moc.rollback()
             }
+            // Undo restores the row without a save, so recompute immediately.
+            DailyBudgetStore.shared.refresh()
             transactionManager.toDelete = nil
         }, completion: {
             dataController.save()
             transactionManager.toDelete = nil
         })
+        .onChange(of: currentTab) { tab in
+            if tab != "Today" { showsExpenseAnalysis = false }
+        }
         .onChange(of: transactionManager.showPopup) { newValue in
             withAnimation {
                 showPopup = newValue
@@ -177,7 +186,8 @@ struct HomeView: View {
             }
 
             if appLockVM.isAppLockEnabled && fromURL3 {
-                currentTab = "Insights"
+                openExpenseAnalysis()
+                fromURL3 = false
             }
 
             if appLockVM.isAppLockEnabled && fromURL4 {
@@ -224,11 +234,16 @@ struct HomeView: View {
             if url.host == "search" {
                 currentTab = "Log"
             } else if url.host == "insights" {
-                currentTab = "Insights"
+                openExpenseAnalysis()
             } else if url.host == "budget" {
                 currentTab = "Budget"
             }
         }
+    }
+
+    private func openExpenseAnalysis() {
+        currentTab = "Today"
+        showsExpenseAnalysis = true
     }
 }
 

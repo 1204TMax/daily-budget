@@ -2,6 +2,7 @@ import SwiftUI
 
 struct BudgetHomeHeader: View {
     let date: Date
+    @Binding var showsExpenseAnalysis: Bool
     let onSettings: () -> Void
 
     var body: some View {
@@ -30,15 +31,18 @@ struct BudgetHomeHeader: View {
 
                 Spacer(minLength: 4)
 
-                Button(action: onSettings) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(BudgetHomeStyle.headerInk)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                NavigationLink(isActive: $showsExpenseAnalysis) {
+                    ExpenseAnalysisView()
+                } label: {
+                    headerIcon("chart.bar")
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("设置每日预算")
+                .accessibilityLabel("费用分析")
+                .accessibilityIdentifier("homeExpenseAnalysis")
+
+                Button(action: onSettings) { headerIcon("gearshape") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("设置每日预算")
             }
             .frame(height: 44)
 
@@ -56,6 +60,14 @@ struct BudgetHomeHeader: View {
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 126, alignment: .top)
+    }
+
+    private func headerIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 22, weight: .medium))
+            .foregroundStyle(BudgetHomeStyle.headerInk)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 
     private static let dateFormatter: DateFormatter = {

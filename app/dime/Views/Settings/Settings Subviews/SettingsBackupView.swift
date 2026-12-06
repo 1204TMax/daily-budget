@@ -110,7 +110,7 @@ struct SettingsBackupView: View {
     }
 
     private var notesSection: some View {
-        Section(footer: Text("备份以明文保存在你的工作台服务器（hub.example.com），传输使用 HTTPS。服务器只保留每台设备最近 7 份，每天最多上传 4 次。钥匙串里的登录凭证不会备份。")) {
+        Section(footer: Text("备份以明文保存在你的工作台服务器（\(HubConfiguration.host)），传输使用 HTTPS。服务器只保留每台设备最近 7 份，每天最多上传 4 次。钥匙串里的登录凭证不会备份。")) {
             EmptyView()
         }
     }

@@ -306,4 +306,16 @@ _ = try await ReceiptCaptureModel.uploadWithBadURLRecovery(request: uploadReques
 }
 expect(businessFailureCalls == 1, "An HTTP business rejection must not trigger network recovery.")
 
+// Direct-mode routing: a stored key switches the capture to direct mode before any
+// session or book requirement; without a key the server flow stays untouched.
+let routingKeyStore = RecognitionKeyStore(storage: InMemoryRecognitionKeyStorage())
+expect(ReceiptCaptureRouting.resolve(keyStore: routingKeyStore) == .server,
+       "Without a stored key the capture must stay on the server flow.")
+try routingKeyStore.store("routing-fixture-key")
+expect(ReceiptCaptureRouting.resolve(keyStore: routingKeyStore) == .direct(apiKey: "routing-fixture-key"),
+       "A stored key must route the capture to direct mode.")
+try routingKeyStore.delete()
+expect(ReceiptCaptureRouting.resolve(keyStore: routingKeyStore) == .server,
+       "A deleted key must restore the server flow.")
+
 print("Receipt capture model fixtures passed.")

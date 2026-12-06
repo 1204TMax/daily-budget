@@ -755,6 +755,8 @@ struct TransactionView: View {
                                 }
                                 dataController.save()
                             }
+                            // Refresh immediately; the budget must drop the deleted expense now.
+                            DailyBudgetStore.shared.refresh()
 
                             dismiss()
 
@@ -1073,6 +1075,7 @@ struct TransactionView: View {
         }
 
         let transaction = Transaction(context: moc)
+        transaction.createdAt = Date()
 
         if note.trimmingCharacters(in: .whitespacesAndNewlines) == "" {
             transaction.note = category?.wrappedName ?? ""

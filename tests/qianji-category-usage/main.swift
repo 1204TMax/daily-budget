@@ -45,6 +45,8 @@ check(ordered.map(\.id) == ["food", "meal-a", "meal-b", "other-food"], "popular 
 let fallbacks = [
     category("used-expense", name: "餐饮", type: 0, order: 5),
     category("unused-expense", name: "网购", type: 0, order: 0),
+    category("unused-fixed-expense", name: "车贷", type: 0, order: 6),
+    category("unused-same-name-income", name: "车贷", type: 1, order: 7),
     category("expense-other", name: "其它", type: 0, order: 99),
     category("used-income", name: "工资", type: 1, order: 3),
     category("income-other", name: "其他", type: 1, order: 9)
@@ -55,8 +57,8 @@ let fallbackCounts = [
 ]
 let fallbackOrdering = QianjiCategoryUsageOrdering.ordered(fallbacks, usageCounts: fallbackCounts, onlyUsed: true)
 check(
-    fallbackOrdering.map(\.id) == ["used-expense", "used-income", "income-other", "expense-other"],
-    "unused catchalls stay available after used categories while other unused categories remain hidden"
+    fallbackOrdering.map(\.id) == ["used-expense", "used-income", "unused-fixed-expense", "income-other", "expense-other"],
+    "unused fixed expenses and catchalls stay available while other unused categories remain hidden"
 )
 
 let longNumericID = "17040979022167892"

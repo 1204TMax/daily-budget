@@ -6,6 +6,7 @@
 //
 
 import AppIntents
+import CoreData
 import Foundation
 import SwiftUI
 
@@ -97,7 +98,13 @@ struct NewTransactionIntent: AppIntent {
 
             if income == .expense {
                 if let unwrappedExpenseCategory = expenseCategory {
-                    let category = try dataController.findCategory(withId: unwrappedExpenseCategory.id)
+                    let selected = try dataController.findCategory(withId: unwrappedExpenseCategory.id)
+                    let catalog = QianjiCategoryCatalog.shared
+                    let isFixedExpense = QianjiFixedExpense.contains(selected.wrappedName)
+                        || catalog.record(for: selected)?.fixedExpenseName != nil
+                    let category = isFixedExpense
+                        ? try catalog.managedOtherExpenseCategory(context: dataController.container.viewContext)
+                        : selected
 
                     let transaction = dataController.newTransaction(note: note ?? "", category: category, income: false, amount: amount, date: Date.now, repeatType: repeatType, repeatCoefficient: 1, delay: false)
 

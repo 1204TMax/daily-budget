@@ -1,5 +1,12 @@
 import Foundation
 
+/// Built with the install's original monthly fixed target, so these fixtures
+/// do not depend on BudgetConfiguration.
+@MainActor
+private func makeLedger(fileURL: URL? = nil, userDefaults: UserDefaults, now: Date) -> IncomeSavingsLedger {
+    IncomeSavingsLedger(fileURL: fileURL, userDefaults: userDefaults, now: now, defaultFixedTargetCents: 425_000)
+}
+
 private func beijingDay(_ value: String) -> Date {
     let parts = value.split(separator: "-").compactMap { Int($0) }
     precondition(parts.count == 3)
@@ -19,6 +26,21 @@ private func income(_ app: HubIncomeApp, _ day: String, _ amount: String) -> Hub
     )
 }
 
+/// A refund-only report: no proceeds card, so the ledger can only react to the refund amount.
+private func refund(_ app: HubIncomeApp, _ day: String, _ amount: String) -> HubIncomeReport {
+    HubIncomeReport(
+        app: app,
+        reportDate: day,
+        dataDate: nil,
+        value: nil,
+        display: nil,
+        state: .missing,
+        refundValue: Decimal(string: amount, locale: Locale(identifier: "en_US_POSIX")),
+        refundState: .reported,
+        refundDataDate: day
+    )
+}
+
 @MainActor
 private func runIncomeBudgetLedgerAccessors() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -32,7 +54,7 @@ private func runIncomeBudgetLedgerAccessors() throws {
     defaults.set("2026-11-03", forKey: IncomeSavingsLedger.sourceStartDayKey)
 
     let fileURL = root.appendingPathComponent("IncomeSavingsLedger.json")
-    let ledger = IncomeSavingsLedger(
+    let ledger = makeLedger(
         fileURL: fileURL,
         userDefaults: defaults,
         now: beijingDay("2026-11-05")
@@ -102,11 +124,46 @@ private func runIncomeBudgetLedgerAccessors() throws {
     var stored = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as! [String: Any]
     stored["fixedOpeningFundingCentsByMonth"] = ["2026-11": 40_333]
     try JSONSerialization.data(withJSONObject: stored).write(to: fileURL)
-    let reopened = IncomeSavingsLedger(fileURL: fileURL, userDefaults: defaults, now: beijingDay("2026-12-01"))
+    let reopened = makeLedger(fileURL: fileURL, userDefaults: defaults, now: beijingDay("2026-12-01"))
     precondition(reopened.fixedFundedCents(beforeSourceDay: "2026-11-03", budgetMonth: "2026-11") == 40_333)
     precondition(reopened.fixedFundedCents(beforeSourceDay: "2026-11-03", budgetMonth: "2026-12") == 0)
     precondition(reopened.sourceDayData(for: "2026-11-03") == source)
     precondition(reopened.sourceDayData(for: "2026-11-04") == bothReports)
+
+    // Refunds are exposed for the budget calculator, but deposits and fixed funding ignore them.
+    precondition(source.refundCents == 0, "a source day read before any refund defaults to zero")
+    let totalsBeforeRefund = (reopened.totalSavedCents, reopened.fixedFundedCents)
+    let openingBeforeRefund = reopened.savedCents(beforeSourceDay: "2026-11-05")
+    let fixedOpeningBeforeRefund = reopened.fixedFundedCents(beforeSourceDay: "2026-11-05", budgetMonth: "2026-11")
+    precondition(reopened.recordRefund(report: refund(.cowork, "2026-11-03", "3.00"), now: beijingDay("2026-12-01")),
+        "a published refund inside the source range is stored")
+    let refundedSource = reopened.sourceDayData(for: "2026-11-03")
+    precondition(refundedSource.coWorkRefundCents == 300 && refundedSource.duoRefundCents == 0)
+    precondition(refundedSource.refundCents == 300)
+    precondition(refundedSource.coWorkCents == source.coWorkCents && refundedSource.duoCents == source.duoCents,
+        "a refund never creates or changes a stored proceeds amount")
+    precondition(refundedSource.isComplete, "refunds do not change proceeds completeness")
+    precondition(refundedSource != source, "the source adapter exposes the refund difference")
+    precondition(reopened.totalSavedCents == totalsBeforeRefund.0 && reopened.fixedFundedCents == totalsBeforeRefund.1,
+        "refunds stay out of the deposit and fixed-funding balances")
+    precondition(reopened.savedCents(beforeSourceDay: "2026-11-05") == openingBeforeRefund
+        && reopened.fixedFundedCents(beforeSourceDay: "2026-11-05", budgetMonth: "2026-11") == fixedOpeningBeforeRefund,
+        "refunds do not disturb the legacy opening calculations")
+
+    let historyNow = beijingDay("2026-11-25")
+    reopened.setBudgetSourceStartDay("2026-10-30", now: historyNow)
+    let historyDates = reopened.backfillDates(now: historyNow, includeHistory: true)
+    precondition(historyDates.count > 8 && historyDates.contains("2026-10-30") && historyDates.contains("2026-11-02"))
+    precondition(!historyDates.contains("2026-10-29") && !historyDates.contains("2026-11-24"))
+    precondition(historyDates.contains("2026-11-03"), "historical refunds refresh even when proceeds are already cached")
+    precondition(reopened.needsBudgetHistoryBackfill)
+    precondition(reopened.record(report: income(.cowork, "2026-10-30", "80.00"), now: historyNow))
+    precondition(reopened.record(report: income(.cowork, "2026-10-30", "80.00"), now: historyNow))
+    precondition(reopened.sourceDayData(for: "2026-10-30").coWorkCents == 8_000)
+    precondition(!reopened.record(report: income(.cowork, "2026-10-29", "80.00"), now: historyNow))
+    reopened.finishBudgetHistoryBackfill()
+    precondition(!reopened.needsBudgetHistoryBackfill)
+    precondition(defaults.string(forKey: IncomeSavingsLedger.startDayKey) == "2026-11-04")
 }
 
 try await MainActor.run {

@@ -1,6 +1,23 @@
 import Combine
 import Foundation
 
+enum QianjiFixedExpense {
+    static let categoryNames = ["话费网费", "住房", "车贷", "社保", "水电煤"]
+
+    static func contains(_ name: String) -> Bool {
+        categoryName(for: name) != nil
+    }
+
+    static func categoryName(for name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed.lowercased() {
+        case "rent": return "住房"
+        case "utilities": return "水电煤"
+        default: return categoryNames.contains(trimmed) ? trimmed : nil
+        }
+    }
+}
+
 public struct QianjiBookRecord: Codable, Equatable, Identifiable {
     public let id: String
     public let name: String
@@ -51,6 +68,15 @@ public struct QianjiCategoryRecord: Codable, Equatable, Identifiable {
 
     public var isCatchAll: Bool {
         parentId == nil && (name == "其他" || name == "其它")
+    }
+
+    var fixedExpenseName: String? {
+        guard income == false else { return nil }
+        return QianjiFixedExpense.categoryName(for: name)
+    }
+
+    var isAlwaysAvailable: Bool {
+        isCatchAll || fixedExpenseName != nil
     }
 }
 
@@ -316,7 +342,7 @@ enum QianjiCategoryUsageOrdering {
             .filter {
                 !onlyUsed
                     || usageCounts[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0] > 0
-                    || $0.isCatchAll
+                    || $0.isAlwaysAvailable
             }
             .sorted {
                 let lhs = usageCounts[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0]
@@ -337,7 +363,8 @@ enum QianjiReceiptCategorySelection {
     ) -> QianjiCategoryRecord? {
         let expectedType = income ? 1 : 0
         let matchingType = categories.filter { $0.bookId == bookID && $0.type == expectedType }
-        if let categoryID, let exact = matchingType.first(where: { $0.id == categoryID }) {
+        if let categoryID, let exact = matchingType.first(where: { $0.id == categoryID }),
+           exact.fixedExpenseName == nil {
             return exact
         }
         return matchingType.first(where: { $0.isCatchAll })
@@ -617,9 +644,17 @@ public final class QianjiCategoryCatalog: ObservableObject {
             return QianjiCategorySnapshot(complete: true, books: [], categories: [])
         }
         guard usageFilteringEnabled else { return snapshot }
+        // Keep fixed categories' ancestors so an unused fixed child can survive a cache reload.
+        let retained = Dictionary(uniqueKeysWithValues: snapshot.categories.compactMap { record in
+            record.isAlwaysAvailable ? (QianjiCategoryIdentity(bookID: record.bookId, categoryID: record.id), 1) : nil
+        })
+        let retainedWithAncestors = QianjiCategoryUsageOrdering.aggregate(
+            categories: snapshot.categories,
+            directCounts: retained
+        )
         let visible = snapshot.categories.filter {
-            usageCountByIdentity[QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id), default: 0] > 0
-                || $0.isCatchAll
+            let identity = QianjiCategoryIdentity(bookID: $0.bookId, categoryID: $0.id)
+            return usageCountByIdentity[identity, default: 0] > 0 || retainedWithAncestors[identity, default: 0] > 0
         }
         return QianjiCategorySnapshot(
             schemaVersion: snapshot.schemaVersion,
@@ -695,11 +730,14 @@ public extension QianjiCategoryCatalog {
                 guard let record = index.record(bookID: identity.bookID, categoryID: identity.categoryID) else {
                     return nil
                 }
-                return totals[identity, default: 0] > 0 || record.isCatchAll ? localID : nil
+                return totals[identity, default: 0] > 0 || record.isAlwaysAvailable ? localID : nil
             })
             for object in localCategories {
                 if let localID = object.value(forKey: "id") as? UUID,
                    protectedLocalIDs.contains(localID) { continue }
+                if (object.value(forKey: "income") as? Bool) == false,
+                   let name = object.value(forKey: "name") as? String,
+                   QianjiFixedExpense.contains(name) { continue }
                 guard !Self.categoryHasRelatedData(object) else { continue }
                 context.delete(object)
                 if let localID = object.value(forKey: "id") as? UUID {
@@ -771,7 +809,7 @@ public extension QianjiCategoryCatalog {
                 for record in incomingIndex.allCategories {
                     let identity = QianjiCategoryIdentity(bookID: record.bookId, categoryID: record.id)
                     if refreshHistoryUsage, usageFilteringEnabled,
-                       usageCountByIdentity[identity, default: 0] == 0, !record.isCatchAll {
+                       usageCountByIdentity[identity, default: 0] == 0, !record.isAlwaysAvailable {
                         continue
                     }
                     guard let rawType = record.type, rawType == 0 || rawType == 1 else {
@@ -796,7 +834,8 @@ public extension QianjiCategoryCatalog {
                         }
                     } else {
                         var reusable: Category?
-                        if mayReuseLegacyCategories, nextInitialReuseBookID == record.bookId {
+                        if nextInitialReuseBookID == record.bookId,
+                           mayReuseLegacyCategories || record.fixedExpenseName != nil {
                             let candidates = localCategories.filter {
                                 guard let id = $0.id else { return false }
                                 return !claimedLocalIDs.contains(id)
@@ -922,6 +961,63 @@ public extension QianjiCategoryCatalog {
         guard let localID = managedCategory.id, let index else { return nil }
         guard let (identity, _) = mappingByIdentity.first(where: { $0.value == localID }) else { return nil }
         return index.record(bookID: identity.bookID, categoryID: identity.categoryID)
+    }
+
+    func managedFixedExpenseCategory(named name: String, context: NSManagedObjectContext) throws -> Category {
+        guard let canonical = QianjiFixedExpense.categoryName(for: name) else {
+            throw QianjiCategoryCatalogError.categoryNotInCurrentSnapshot(name)
+        }
+        let matches = categories.filter { $0.fixedExpenseName == canonical }
+        if let record = matches.first(where: { $0.name == canonical }) ?? matches.first {
+            do {
+                let existing = try managedCategory(for: record, context: context)
+                if QianjiFixedExpense.categoryName(for: existing.name ?? "") == canonical {
+                    return existing
+                }
+            } catch QianjiCategoryCatalogError.categoryMappingMissing, QianjiCategoryCatalogError.mappedCategoryNotFound {
+                // The on-device category may have been pruned or deleted before this group existed.
+            }
+        }
+        return try managedLocalExpenseCategory(named: canonical, context: context) {
+            QianjiFixedExpense.categoryName(for: $0) == canonical
+        }
+    }
+
+    func managedOtherExpenseCategory(context: NSManagedObjectContext) throws -> Category {
+        if let record = categories.first(where: { $0.income == false && $0.isCatchAll }) {
+            let category = try managedCategory(for: record, context: context)
+            if category.name == "其他" || category.name == "其它" { return category }
+        }
+        return try managedLocalExpenseCategory(named: "其他", context: context) {
+            $0 == "其他" || $0 == "其它"
+        }
+    }
+
+    private func managedLocalExpenseCategory(
+        named name: String,
+        context: NSManagedObjectContext,
+        matchesName: (String) -> Bool
+    ) throws -> Category {
+        let mappedIDs = Set(mappingByIdentity.values)
+        let request = NSFetchRequest<Category>(entityName: "Category")
+        request.predicate = NSPredicate(format: "income == NO")
+        request.sortDescriptors = [NSSortDescriptor(key: "dateCreated", ascending: true)]
+        let matches = try context.fetch(request).filter { category in
+            if let id = category.id, mappedIDs.contains(id) { return false }
+            return matchesName(category.name ?? "")
+        }
+        if let existing = matches.first(where: { $0.name == name }) ?? matches.first {
+            return existing
+        }
+
+        let category = Category(context: context)
+        category.id = UUID()
+        category.name = name
+        category.income = false
+        category.dateCreated = Date()
+        category.emoji = Self.emoji(for: name)
+        category.colour = Self.localColor(nil)
+        return category
     }
 
     static func categoryHasRelatedData(_ category: NSManagedObject) -> Bool {

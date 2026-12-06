@@ -45,6 +45,32 @@ struct HubIncomeReport: Equatable, Identifiable, Sendable {
     let value: Decimal?
     let display: String?
     let state: HubIncomeState
+    /// App Store refunds for the source day, reported by the hub's `refunds` card.
+    let refundValue: Decimal?
+    let refundState: HubIncomeState
+    let refundDataDate: String?
+
+    init(
+        app: HubIncomeApp,
+        reportDate: String?,
+        dataDate: String?,
+        value: Decimal?,
+        display: String?,
+        state: HubIncomeState,
+        refundValue: Decimal? = nil,
+        refundState: HubIncomeState = .missing,
+        refundDataDate: String? = nil
+    ) {
+        self.app = app
+        self.reportDate = reportDate
+        self.dataDate = dataDate
+        self.value = value
+        self.display = display
+        self.state = state
+        self.refundValue = refundValue
+        self.refundState = refundState
+        self.refundDataDate = refundDataDate
+    }
 
     var id: String { app.id }
 
@@ -84,6 +110,17 @@ struct HubIncomeReport: Equatable, Identifiable, Sendable {
         return "\(date) · \(state.title)"
     }
 
+    /// Only a published refund with a valid source day and amount becomes cents.
+    /// A zero value is valid on purpose: it clears an earlier refund for that day.
+    var refundCents: Int64? {
+        guard refundState == .reported,
+              let refundDataDate,
+              Self.isValidDay(refundDataDate),
+              let refundValue,
+              let cents = Self.cents(from: refundValue) else { return nil }
+        return cents
+    }
+
     static func missing(app: HubIncomeApp, reportDate: String? = nil) -> HubIncomeReport {
         HubIncomeReport(app: app, reportDate: reportDate, dataDate: nil, value: nil, display: nil, state: .missing)
     }
@@ -91,12 +128,44 @@ struct HubIncomeReport: Equatable, Identifiable, Sendable {
     static func failed(app: HubIncomeApp, reportDate: String? = nil) -> HubIncomeReport {
         HubIncomeReport(app: app, reportDate: reportDate, dataDate: nil, value: nil, display: nil, state: .failed)
     }
+
+    /// Converts a hub amount into integer cents with the same rounding the ledger
+    /// applies, so the report and the persisted entry never disagree by a cent.
+    static func cents(from value: Decimal) -> Int64? {
+        let number = NSDecimalNumber(decimal: value)
+        guard number != NSDecimalNumber.notANumber, number.doubleValue.isFinite else { return nil }
+        var input = value
+        var scaled = Decimal()
+        let multiplyResult = NSDecimalMultiplyByPowerOf10(&scaled, &input, 2, .plain)
+        guard multiplyResult != .overflow && multiplyResult != .underflow else { return nil }
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &scaled, 0, .plain)
+        let cents = NSDecimalNumber(decimal: rounded)
+        guard cents.compare(NSDecimalNumber(value: Int64.min)) != .orderedAscending,
+              cents.compare(NSDecimalNumber(value: Int64.max)) != .orderedDescending else { return nil }
+        return cents.int64Value
+    }
+
+    static func isValidDay(_ value: String) -> Bool {
+        let parts = value.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              parts.allSatisfy({ $0.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }),
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+              year >= 1, (1...12).contains(month), day >= 1 else { return false }
+        let leapYear = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        let monthLengths = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        return day <= monthLengths[month - 1]
+    }
 }
 
 struct HubIncomeDaySnapshot: Equatable, Sendable {
     let day: String
     let reports: [HubIncomeApp: HubIncomeReport]
     let totalCents: Int64?
+    /// Published App Store refunds for this source day. They are reported next to
+    /// the net proceeds subtotal so the budget can deduct them without changing it.
+    let totalRefundCents: Int64?
     let isComplete: Bool
     let hasPublishedIncome: Bool
 
@@ -109,16 +178,28 @@ struct HubIncomeDaySnapshot: Equatable, Sendable {
         self.reports = completeReports
 
         var total: Int64 = 0
+        var refundTotal: Int64 = 0
         var complete = true
         var hasPublished = false
         var overflowed = false
+        var refundOverflowed = false
         for app in HubIncomeApp.allCases {
-            guard let report = completeReports[app],
-                  report.app == app,
-                  report.state == .reported,
+            guard let report = completeReports[app], report.app == app else {
+                complete = false
+                continue
+            }
+            if report.refundDataDate == day, let refundCents = report.refundCents, !refundOverflowed {
+                let (nextRefundTotal, refundOverflow) = refundTotal.addingReportingOverflow(refundCents)
+                if refundOverflow {
+                    refundOverflowed = true
+                } else {
+                    refundTotal = nextRefundTotal
+                }
+            }
+            guard report.state == .reported,
                   report.dataDate == day,
                   let value = report.value,
-                  let cents = Self.cents(from: value) else {
+                  let cents = HubIncomeReport.cents(from: value) else {
                 complete = false
                 continue
             }
@@ -132,23 +213,9 @@ struct HubIncomeDaySnapshot: Equatable, Sendable {
             total = nextTotal
         }
         totalCents = overflowed ? nil : total
+        totalRefundCents = refundOverflowed ? nil : refundTotal
         isComplete = complete
         hasPublishedIncome = hasPublished
-    }
-
-    private static func cents(from value: Decimal) -> Int64? {
-        let number = NSDecimalNumber(decimal: value)
-        guard number != NSDecimalNumber.notANumber, number.doubleValue.isFinite else { return nil }
-        var input = value
-        var scaled = Decimal()
-        let multiplyResult = NSDecimalMultiplyByPowerOf10(&scaled, &input, 2, .plain)
-        guard multiplyResult != .overflow && multiplyResult != .underflow else { return nil }
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &scaled, 0, .plain)
-        let cents = NSDecimalNumber(decimal: rounded)
-        guard cents.compare(NSDecimalNumber(value: Int64.min)) != .orderedAscending,
-              cents.compare(NSDecimalNumber(value: Int64.max)) != .orderedDescending else { return nil }
-        return cents.int64Value
     }
 }
 
@@ -173,27 +240,37 @@ enum HubIncomePayloadDecoder {
         if let requestedDay, payload.reportDate != requestedDay {
             throw HubIncomeDecodeError.reportDateMismatch
         }
-        guard let card = payload.cards?.first(where: { $0.id == "proceeds" }) else {
-            return .missing(app: app, reportDate: payload.reportDate)
-        }
 
-        let dataDate = sourceDataDate(card.dataDate)
-        let state: HubIncomeState
-        switch card.state {
-        case "reported": state = card.value == nil ? .missing : .reported
-        case "pending": state = .pending
-        case "unavailable": state = .unavailable
-        default: state = .unknown
-        }
+        let proceedsCard = payload.cards?.first(where: { $0.id == "proceeds" })
+        let refundsCard = payload.cards?.first(where: { $0.id == "refunds" })
 
+        // Proceeds stay a net-income card: its source day drives `dataDate` and its
+        // published amount drives `value`, exactly as before refunds existed.
+        // A refund card without a proceeds card still yields a report so the refund
+        // can be recorded while the day's proceeds remain unknown.
         return HubIncomeReport(
             app: app,
             reportDate: payload.reportDate,
-            dataDate: dataDate,
-            value: card.value,
-            display: card.display,
-            state: state
+            dataDate: sourceDataDate(proceedsCard?.dataDate),
+            value: proceedsCard?.value,
+            display: proceedsCard?.display,
+            state: state(for: proceedsCard),
+            refundValue: refundsCard?.value,
+            refundState: state(for: refundsCard),
+            refundDataDate: sourceDataDate(refundsCard?.dataDate)
         )
+    }
+
+    /// Maps one hub card to a display state. A missing card and a reported card
+    /// without an amount both mean "no data"; only a reported amount counts.
+    private static func state(for card: IncomeCard?) -> HubIncomeState {
+        guard let card else { return .missing }
+        switch card.state {
+        case "reported": return card.value == nil ? .missing : .reported
+        case "pending": return .pending
+        case "unavailable": return .unavailable
+        default: return .unknown
+        }
     }
 
     private static func sourceDataDate(_ value: String?) -> String? {
@@ -226,7 +303,7 @@ private struct HubLoginPayload: Decodable {
 
 private func isAllowedHubURL(_ url: URL) -> Bool {
     guard url.scheme?.lowercased() == "https",
-          url.host?.lowercased() == "hub.example.com",
+          url.host?.lowercased() == HubConfiguration.host,
           url.user == nil,
           url.password == nil else { return false }
     return url.port == nil || url.port == 443
@@ -252,8 +329,6 @@ private final class HubRedirectPolicy: NSObject, URLSessionTaskDelegate {
 
 @MainActor
 final class HubIncomeClient: ObservableObject {
-    private static let origin = URL(string: "https://hub.example.com")!
-
     @Published private(set) var isAuthenticated = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var connectionError: String?
@@ -271,6 +346,9 @@ final class HubIncomeClient: ObservableObject {
     private var sessionVersion = 0
     private var bearerToken: String?
     private var recordedIncomeAmounts: [String: Decimal] = [:]
+    /// Refunds are cached separately from proceeds so a day that reports both never
+    /// overwrites the other cache entry, and a zero refund still records once.
+    private var recordedRefundAmounts: [String: Decimal] = [:]
 
     private struct DayRefreshTask {
         let id: UUID
@@ -368,9 +446,11 @@ final class HubIncomeClient: ObservableObject {
             }
         }
 
+        let backfillHistory = savingsLedger.needsBudgetHistoryBackfill
+        let dates = savingsLedger.backfillDates(includeHistory: backfillHistory)
         var backfillFailed = false
-        for day in savingsLedger.backfillDates() {
-            guard sessionVersion == version else { return }
+        for day in dates {
+            guard sessionVersion == version, !Task.isCancelled else { return }
             let dayReports = await loadReports(for: day, using: activeSession, version: version)
             guard sessionVersion == version else { return }
             for app in HubIncomeApp.allCases {
@@ -378,7 +458,11 @@ final class HubIncomeClient: ObservableObject {
                 if report.state == .failed { backfillFailed = true }
             }
         }
-        if backfillFailed { savingsLedger.noteRefreshFailure() }
+        if backfillFailed {
+            savingsLedger.noteRefreshFailure()
+        } else if backfillHistory, !dates.isEmpty, !Task.isCancelled {
+            savingsLedger.finishBudgetHistoryBackfill()
+        }
         savingsLedger.refresh()
     }
 
@@ -494,26 +578,51 @@ final class HubIncomeClient: ObservableObject {
     private func persistedReport(for app: HubIncomeApp, on day: String) -> HubIncomeReport? {
         let source = IncomeSavingsLedger.shared.sourceDayData(for: day)
         let cents = app == .cowork ? source.coWorkCents : source.duoCents
-        guard let cents else { return nil }
+        let refundCents = app == .cowork ? source.coWorkRefundCents : source.duoRefundCents
+        // `sourceDayData` reports an absent refund as zero, so only a positive stored
+        // refund is reconstructed; zero and absent are the same deduction (none).
+        guard cents != nil || refundCents > 0 else { return nil }
         return HubIncomeReport(
             app: app,
             reportDate: day,
-            dataDate: day,
-            value: Decimal(cents) / Decimal(100),
+            dataDate: cents == nil ? nil : day,
+            value: cents.map { Decimal($0) / Decimal(100) },
             display: nil,
-            state: .reported
+            state: cents == nil ? .missing : .reported,
+            refundValue: refundCents > 0 ? Decimal(refundCents) / Decimal(100) : nil,
+            refundState: refundCents > 0 ? .reported : .missing,
+            refundDataDate: refundCents > 0 ? day : nil
         )
     }
 
+    /// Persists the proceeds and the refund of one card group independently: either
+    /// half can be missing while the other is already published.
     @discardableResult
     private func recordReportedIncomeIfNeeded(_ report: HubIncomeReport) -> Bool {
+        let recordedProceeds = recordProceedsIfNeeded(report)
+        let recordedRefund = recordRefundIfNeeded(report)
+        return recordedProceeds || recordedRefund
+    }
+
+    private func recordProceedsIfNeeded(_ report: HubIncomeReport) -> Bool {
         guard report.state == .reported,
               let dataDate = report.dataDate,
               let value = report.value else { return false }
-        let key = "\(report.app.rawValue)|\(dataDate)"
+        let key = "proceeds|\(report.app.rawValue)|\(dataDate)"
         if recordedIncomeAmounts[key] == value { return true }
         guard IncomeSavingsLedger.shared.record(report: report) else { return false }
         recordedIncomeAmounts[key] = value
+        return true
+    }
+
+    private func recordRefundIfNeeded(_ report: HubIncomeReport) -> Bool {
+        guard report.refundState == .reported,
+              let refundDataDate = report.refundDataDate,
+              let value = report.refundValue else { return false }
+        let key = "\(report.app.rawValue)|\(refundDataDate)"
+        if recordedRefundAmounts[key] == value { return true }
+        guard IncomeSavingsLedger.shared.recordRefund(report: report) else { return false }
+        recordedRefundAmounts[key] = value
         return true
     }
 
@@ -629,7 +738,8 @@ final class HubIncomeClient: ObservableObject {
         refreshingDays.removeAll()
         dayReportsByDay.removeAll()
         recordedIncomeAmounts.removeAll()
-        for cookie in cookieStorage?.cookies(for: Self.origin) ?? [] {
+        recordedRefundAmounts.removeAll()
+        for cookie in cookieStorage?.cookies(for: HubConfiguration.origin) ?? [] {
             cookieStorage?.deleteCookie(cookie)
         }
         session?.invalidateAndCancel()
@@ -658,7 +768,7 @@ final class HubIncomeClient: ObservableObject {
     ) -> URLRequest {
         var components = URLComponents()
         components.scheme = "https"
-        components.host = "hub.example.com"
+        components.host = HubConfiguration.host
         components.path = path
         components.queryItems = queryItems.isEmpty ? nil : queryItems
 
@@ -668,7 +778,7 @@ final class HubIncomeClient: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let bearerToken { request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization") }
         if method == "POST" {
-            request.setValue(Self.origin.absoluteString, forHTTPHeaderField: "Origin")
+            request.setValue(HubConfiguration.origin.absoluteString, forHTTPHeaderField: "Origin")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         request.httpBody = body

@@ -2,47 +2,16 @@ import SwiftUI
 
 struct BudgetHomeShortcuts: View {
     let onShowLog: () -> Void
-    let onShowInsights: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            shortcut(
-                title: "查看账单",
-                systemImage: "doc.text.fill",
-                accent: BudgetHomeStyle.shortcutGreen,
-                top: BudgetHomeStyle.incomeRowTop,
-                bottom: BudgetHomeStyle.incomeRowBottom,
-                action: onShowLog
-            )
-
-            shortcut(
-                title: "收支分析",
-                systemImage: "chart.bar.fill",
-                accent: BudgetHomeStyle.shortcutPurple,
-                top: BudgetHomeStyle.fixedTop,
-                bottom: BudgetHomeStyle.fixedBottom,
-                action: onShowInsights
-            )
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func shortcut(
-        title: String,
-        systemImage: String,
-        accent: Color,
-        top: Color,
-        bottom: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
+        Button(action: onShowLog) {
             HStack(spacing: 9) {
-                Image(systemName: systemImage)
+                Image(systemName: "doc.text.fill")
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(BudgetHomeStyle.shortcutGreen)
                     .frame(width: 32, height: 32)
 
-                Text(title)
+                Text("查看账单")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(BudgetHomeStyle.ink)
                     .lineLimit(1)
@@ -51,13 +20,13 @@ struct BudgetHomeShortcuts: View {
 
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(accent.opacity(0.72))
+                    .foregroundStyle(BudgetHomeStyle.shortcutGreen.opacity(0.72))
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
             .frame(height: 56)
             .background(
-                LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing),
+                LinearGradient(colors: [BudgetHomeStyle.incomeRowTop, BudgetHomeStyle.incomeRowBottom], startPoint: .topLeading, endPoint: .bottomTrailing),
                 in: RoundedRectangle(cornerRadius: 18, style: .continuous)
             )
             .overlay {
@@ -68,6 +37,6 @@ struct BudgetHomeShortcuts: View {
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel("查看账单")
     }
 }

@@ -5,8 +5,6 @@ import Foundation
 /// ephemeral session, mirroring the receipt capture network guards.
 @MainActor
 final class DeviceBackupClient {
-    static let origin = URL(string: "https://hub.example.com")!
-
     struct BackupMeta: Codable, Equatable {
         let v: Int
         let appVersion: String
@@ -149,11 +147,11 @@ final class DeviceBackupClient {
     private static func makeRequest(path: String, token: String) -> URLRequest {
         var components = URLComponents()
         components.scheme = "https"
-        components.host = origin.host
+        components.host = HubConfiguration.host
         components.path = path
         var request = URLRequest(url: components.url!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+        request.setValue(HubConfiguration.origin.absoluteString, forHTTPHeaderField: "Origin")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         return request
     }
@@ -186,7 +184,7 @@ final class DeviceBackupClient {
 
     private nonisolated static func isAllowedHubURL(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https",
-              url.host?.lowercased() == origin.host,
+              url.host?.lowercased() == HubConfiguration.host,
               url.user == nil, url.password == nil else { return false }
         return url.port == nil || url.port == 443
     }

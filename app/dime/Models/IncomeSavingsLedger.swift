@@ -4,8 +4,20 @@ import Foundation
 struct IncomeSavingsSourceDay: Equatable {
     let coWorkCents: Int64?
     let duoCents: Int64?
+    let coWorkRefundCents: Int64
+    let duoRefundCents: Int64
 
+    init(coWorkCents: Int64?, duoCents: Int64?, coWorkRefundCents: Int64 = 0, duoRefundCents: Int64 = 0) {
+        self.coWorkCents = coWorkCents
+        self.duoCents = duoCents
+        self.coWorkRefundCents = coWorkRefundCents
+        self.duoRefundCents = duoRefundCents
+    }
+
+    /// Proceeds completeness only: a refund does not make a source day reportable.
     var isComplete: Bool { coWorkCents != nil && duoCents != nil }
+
+    var refundCents: Int64 { coWorkRefundCents + duoRefundCents }
 }
 
 @MainActor
@@ -13,18 +25,33 @@ final class IncomeSavingsLedger: ObservableObject {
     static let shared = IncomeSavingsLedger()
     static let startDayKey = "dailySavingsStartDay"
     static let sourceStartDayKey = "incomeBudgetSourceStartDay"
+    private static let historyBackfillStartDayKey = "incomeBudgetHistoryBackfillStartDay"
 
     @Published private(set) var totalSavedCents: Int64 = 0
     @Published private(set) var lastIncomeDay: String?
     @Published private(set) var pendingDaysCount = 0
     @Published private(set) var error: String?
-    @Published private(set) var fixedFundingTargetCents: Int64 = IncomeSavingsLedger.defaultFixedFundingTargetCents
+    @Published private(set) var fixedFundingTargetCents: Int64 = 0
     @Published private(set) var fixedFundedCents: Int64 = 0
     @Published private(set) var fixedFundedTodayCents: Int64 = 0
     @Published private(set) var fixedTodayPending = true
     @Published private(set) var fixedTargetMonthText = ""
 
+    /// Bumped after every persisted mutation so the budget store can recompute on demand.
+    @Published private(set) var revision: Int = 0
+
     private struct Entry: Codable, Equatable {
+        let app: String
+        let dataDate: String
+        let amountCents: Int64
+
+        var key: String { "\(app)|\(dataDate)" }
+    }
+
+    /// App Store refunds per app and source day. They are persisted separately from
+    /// proceeds so the calculator can allocate deposit and fixed funding on the
+    /// pre-refund income while charging the refund in full to living money.
+    private struct RefundEntry: Codable, Equatable {
         let app: String
         let dataDate: String
         let amountCents: Int64
@@ -39,20 +66,27 @@ final class IncomeSavingsLedger: ObservableObject {
         var fixedTargetHistory: [String: Int64]? = nil
         var fixedDayTargets: [String: Int64]? = nil
         var fixedOpeningFundingCentsByMonth: [String: Int64]? = nil
+        var refundEntries: [RefundEntry]? = nil
     }
-
-    private static let defaultFixedFundingTargetCents: = 0
 
     private let fileURL: URL?
     private let defaults: UserDefaults
+    private let defaultFixedTargetCents: Int64
     private var cache: Cache?
     private var storageError: String?
     private var startDayError: String?
     private var transientError: String?
 
-    init(fileURL: URL? = nil, userDefaults: UserDefaults = .standard, now: Date = Date()) {
+    init(
+        fileURL: URL? = nil,
+        userDefaults: UserDefaults = .standard,
+        now: Date = Date(),
+        defaultFixedTargetCents: Int64 = BudgetConfiguration.defaultFixedFundingTargetCents
+    ) {
         self.fileURL = fileURL ?? Self.defaultFileURL()
         defaults = userDefaults
+        self.defaultFixedTargetCents = defaultFixedTargetCents
+        fixedFundingTargetCents = defaultFixedTargetCents
         loadCache()
         refresh(now: now)
     }
@@ -66,7 +100,7 @@ final class IncomeSavingsLedger: ObservableObject {
             publishError()
             return
         }
-        fixedFundingTargetCents = Self.target(for: Self.monthKey(now), history: cache.fixedTargetHistory)
+        fixedFundingTargetCents = Self.target(for: Self.monthKey(now), history: cache.fixedTargetHistory, defaultCents: defaultFixedTargetCents)
         guard let range = validRange(now: now) else {
             totalSavedCents = 0
             lastIncomeDay = nil
@@ -129,7 +163,7 @@ final class IncomeSavingsLedger: ObservableObject {
                 var dayTargets = next.fixedDayTargets ?? [:]
                 let targetOffset = defaults.string(forKey: Self.sourceStartDayKey) == nil ? 1 : 2
                 let targetMonth = Self.offsetDay(dataDate, by: targetOffset).map { String($0.prefix(7)) } ?? String(dataDate.prefix(7))
-                dayTargets[dataDate] = Self.target(for: targetMonth, history: current.fixedTargetHistory)
+                dayTargets[dataDate] = Self.target(for: targetMonth, history: current.fixedTargetHistory, defaultCents: defaultFixedTargetCents)
                 next.fixedDayTargets = dayTargets
             }
             if let index = next.entries.firstIndex(where: { $0.key == entry.key }) {
@@ -145,9 +179,71 @@ final class IncomeSavingsLedger: ObservableObject {
             cache = next
             transientError = nil
             refresh(now: now)
+            revision += 1
             return true
         } catch {
             transientError = "收益存款记录未能保存，原记录已保留，请稍后重试。"
+            publishError()
+            return false
+        }
+    }
+
+    /// Stores only a valid published App Store refund, keyed by app and its refund dataDate.
+    /// A zero amount is stored on purpose so a correction can clear an earlier refund.
+    /// Refunds never join the deposit or fixed-funding math; they are only exposed
+    /// through `sourceDayData(for:)` for the budget calculator.
+    @discardableResult
+    func recordRefund(report: HubIncomeReport, now: Date = Date()) -> Bool {
+        guard report.refundState == .reported else {
+            refresh(now: now)
+            return false
+        }
+        guard let dataDate = report.refundDataDate, let value = report.refundValue else {
+            transientError = "已发布退费缺少有效日期或金额，未从生活费扣除。"
+            refresh(now: now)
+            return false
+        }
+        guard let range = validRange(now: now) else {
+            refresh(now: now)
+            return false
+        }
+        guard Self.isValidDay(dataDate), dataDate >= range.start, dataDate <= range.today else {
+            refresh(now: now)
+            return false
+        }
+        guard storageError == nil, let current = cache, fileURL != nil else {
+            publishError()
+            return false
+        }
+
+        do {
+            let cents = try Self.amountCents(value)
+            guard cents >= 0 else {
+                transientError = "退费金额为负数，未从生活费扣除。"
+                refresh(now: now)
+                return false
+            }
+            let entry = RefundEntry(app: report.app.rawValue, dataDate: dataDate, amountCents: cents)
+            var next = current
+            var refunds = next.refundEntries ?? []
+            if let index = refunds.firstIndex(where: { $0.key == entry.key }) {
+                refunds[index] = entry
+            } else {
+                refunds.append(entry)
+            }
+            refunds.sort {
+                if $0.dataDate != $1.dataDate { return $0.dataDate < $1.dataDate }
+                return $0.app < $1.app
+            }
+            next.refundEntries = refunds
+            try persist(next)
+            cache = next
+            transientError = nil
+            refresh(now: now)
+            revision += 1
+            return true
+        } catch {
+            transientError = "退费记录未能保存，原记录已保留，请稍后重试。"
             publishError()
             return false
         }
@@ -164,7 +260,7 @@ final class IncomeSavingsLedger: ObservableObject {
         var next = current
         var dayTargets = next.fixedDayTargets ?? [:]
         for day in Set(current.entries.map(\.dataDate)) where dayTargets[day] == nil {
-            dayTargets[day] = Self.target(for: String(day.prefix(7)), history: current.fixedTargetHistory)
+            dayTargets[day] = Self.target(for: String(day.prefix(7)), history: current.fixedTargetHistory, defaultCents: defaultFixedTargetCents)
         }
         next.fixedDayTargets = dayTargets
 
@@ -176,11 +272,27 @@ final class IncomeSavingsLedger: ObservableObject {
         cache = next
         transientError = nil
         refresh(now: now)
+        revision += 1
     }
 
-    /// Returns up to eight source days: the three most recent days plus a rotating
-    /// batch of older days still missing at least one app report.
-    func backfillDates(now: Date = Date()) -> [String] {
+    func setBudgetSourceStartDay(_ day: String, now: Date) {
+        guard defaults.string(forKey: Self.sourceStartDayKey) != day else { return }
+        defaults.set(day, forKey: Self.sourceStartDayKey)
+        refresh(now: now)
+    }
+
+    var needsBudgetHistoryBackfill: Bool {
+        guard let start = defaults.string(forKey: Self.sourceStartDayKey) else { return false }
+        return defaults.string(forKey: Self.historyBackfillStartDayKey) != start
+    }
+
+    func finishBudgetHistoryBackfill() {
+        defaults.set(defaults.string(forKey: Self.sourceStartDayKey), forKey: Self.historyBackfillStartDayKey)
+    }
+
+    /// Normally checks the three latest days and a rotating batch of older
+    /// incomplete days. A full pass also refreshes refunds on complete days.
+    func backfillDates(now: Date = Date(), includeHistory: Bool = false) -> [String] {
         guard storageError == nil, let current = cache else {
             publishError()
             return []
@@ -191,8 +303,12 @@ final class IncomeSavingsLedger: ObservableObject {
         let recentDays = Array(allDays.suffix(3))
         let olderDays = Array(allDays.dropLast(recentDays.count))
         guard !olderDays.isEmpty else { return recentDays }
+        if includeHistory { return recentDays + olderDays }
 
         let oldKeys = Set(current.entries.map(\.key))
+        func isIncomplete(_ day: String) -> Bool {
+            HubIncomeApp.allCases.contains { !oldKeys.contains("\($0.rawValue)|\(day)") }
+        }
         let cursor = current.backfillCursorDay.flatMap { day in
             olderDays.firstIndex(where: { $0 >= day })
         } ?? 0
@@ -204,8 +320,7 @@ final class IncomeSavingsLedger: ObservableObject {
         if olderCapacity > 0 {
             for day in orderedOlderDays {
                 nextCursor = Self.nextDay(after: day) ?? olderDays.first
-                let complete = HubIncomeApp.allCases.allSatisfy { oldKeys.contains("\($0.rawValue)|\(day)") }
-                if !complete {
+                if isIncomplete(day) {
                     selectedOlder.append(day)
                     if selectedOlder.count == olderCapacity { break }
                 }
@@ -236,14 +351,18 @@ final class IncomeSavingsLedger: ObservableObject {
 
     /// Returns the persisted, published amounts for one source day.
     /// Missing reports stay optional so backfill can distinguish them from a published zero.
+    /// Refunds default to zero because an absent refund card means "no refund that day".
     func sourceDayData(for day: String) -> IncomeSavingsSourceDay {
         guard Self.isValidDay(day), let cache, storageError == nil else {
             return IncomeSavingsSourceDay(coWorkCents: nil, duoCents: nil)
         }
         let entries = cache.entries.filter { $0.dataDate == day }
+        let refunds = (cache.refundEntries ?? []).filter { $0.dataDate == day }
         return IncomeSavingsSourceDay(
             coWorkCents: entries.first(where: { $0.app == HubIncomeApp.cowork.rawValue })?.amountCents,
-            duoCents: entries.first(where: { $0.app == HubIncomeApp.duo.rawValue })?.amountCents
+            duoCents: entries.first(where: { $0.app == HubIncomeApp.duo.rawValue })?.amountCents,
+            coWorkRefundCents: refunds.first(where: { $0.app == HubIncomeApp.cowork.rawValue })?.amountCents ?? 0,
+            duoRefundCents: refunds.first(where: { $0.app == HubIncomeApp.duo.rawValue })?.amountCents ?? 0
         )
     }
 
@@ -254,7 +373,7 @@ final class IncomeSavingsLedger: ObservableObject {
         let targetOffset = defaults.string(forKey: Self.sourceStartDayKey) == nil ? 1 : 2
         let targetMonth = Self.offsetDay(day, by: targetOffset).map { String($0.prefix(7)) } ?? String(day.prefix(7))
         return cache.fixedDayTargets?[day]
-            ?? Self.target(for: targetMonth, history: cache.fixedTargetHistory)
+            ?? Self.target(for: targetMonth, history: cache.fixedTargetHistory, defaultCents: defaultFixedTargetCents)
     }
 
     /// Freezes the effective target for a source day that has local income even
@@ -318,7 +437,7 @@ final class IncomeSavingsLedger: ObservableObject {
                 let income = max(0, dailyIncome[sourceDay]!)
                 let afterSavings = income - income / 2
                 let target = cache.fixedDayTargets?[sourceDay]
-                    ?? Self.target(for: month, history: cache.fixedTargetHistory)
+                    ?? Self.target(for: month, history: cache.fixedTargetHistory, defaultCents: defaultFixedTargetCents)
                 let dayNumber = Int64(sourceDay.suffix(2))!
                 let dailyTarget = target / daysInMonth + (dayNumber <= target % daysInMonth ? 1 : 0)
                 let contribution = min(afterSavings, dailyTarget, max(0, target - funded))
@@ -373,27 +492,7 @@ final class IncomeSavingsLedger: ObservableObject {
         let today = Self.dayKey(now)
         let sourceStart = defaults.string(forKey: Self.sourceStartDayKey)
         let upperBound = sourceStart == nil ? today : (Self.offsetDay(today, by: -2) ?? "")
-        let legacyStart = defaults.string(forKey: Self.startDayKey)
-        let start: String?
-        if let sourceStart {
-            guard Self.isValidDay(sourceStart) else {
-                startDayError = "收益起算日期无效，暂未累计收益。"
-                publishError()
-                return nil
-            }
-            if let legacyStart {
-                guard Self.isValidDay(legacyStart) else {
-                    startDayError = "原收益起算日期无效，暂未累计收益。"
-                    publishError()
-                    return nil
-                }
-                start = min(legacyStart, sourceStart)
-            } else {
-                start = sourceStart
-            }
-        } else {
-            start = legacyStart
-        }
+        let start = sourceStart ?? defaults.string(forKey: Self.startDayKey)
         guard let start, Self.isValidDay(start), Self.isValidDay(upperBound), start <= upperBound else {
             startDayError = "存款起算日尚未设置或无效，暂未累计收益。"
             publishError()
@@ -417,6 +516,7 @@ final class IncomeSavingsLedger: ObservableObject {
         let targetHistory = cache.fixedTargetHistory ?? [:]
         let dayTargets = cache.fixedDayTargets ?? [:]
         let openingFunding = cache.fixedOpeningFundingCentsByMonth ?? [:]
+        let refundEntries = cache.refundEntries ?? []
         guard openingFunding.allSatisfy({ isValidMonth($0.key) && $0.value >= 0 }),
               targetHistory.allSatisfy({ isValidMonth($0.key) && $0.value > 0 }),
               dayTargets.allSatisfy({ isValidDay($0.key) && $0.value > 0 }) else { return false }
@@ -425,6 +525,10 @@ final class IncomeSavingsLedger: ObservableObject {
                   HubIncomeApp(rawValue: $0.app) != nil && isValidDay($0.dataDate)
               }),
               Set(cache.entries.map(\.key)).count == cache.entries.count else { return false }
+        guard refundEntries.allSatisfy({
+                  HubIncomeApp(rawValue: $0.app) != nil && isValidDay($0.dataDate) && $0.amountCents >= 0
+              }),
+              Set(refundEntries.map(\.key)).count == refundEntries.count else { return false }
         return cache.backfillCursorDay.map(isValidDay) ?? true
     }
 
@@ -499,7 +603,7 @@ final class IncomeSavingsLedger: ObservableObject {
             // month totals exactly the target instead of drifting on rounding.
             let dayNumber = Int64(day.suffix(2))!
             let target = cache.fixedDayTargets?[day]
-                ?? Self.target(for: String(day.prefix(7)), history: cache.fixedTargetHistory)
+                ?? Self.target(for: String(day.prefix(7)), history: cache.fixedTargetHistory, defaultCents: defaultFixedTargetCents)
             let dailyTarget = target / daysInMonth + (dayNumber <= target % daysInMonth ? 1 : 0)
             let contribution = min(afterSavings, dailyTarget, max(0, target - funded))
             funded += contribution
@@ -532,11 +636,11 @@ final class IncomeSavingsLedger: ObservableObject {
         String(dayKey(date).prefix(7))
     }
 
-    private static func target(for month: String, history: [String: Int64]?) -> Int64 {
+    private static func target(for month: String, history: [String: Int64]?, defaultCents: Int64) -> Int64 {
         guard let history,
               let effectiveMonth = history.keys.filter({ $0 <= month }).max(),
               let target = history[effectiveMonth] else {
-            return defaultFixedFundingTargetCents
+            return defaultCents
         }
         return target
     }

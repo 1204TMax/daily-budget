@@ -27,7 +27,7 @@ private struct AllowanceProvider: TimelineProvider {
     private func entry(at now: Date) -> AllowanceEntry {
         let defaults = UserDefaults.standard
         let budget = defaults.object(forKey: "dailyMonthlyBudgetCents") == nil
-            ? 0 : defaults.integer(forKey: "dailyMonthlyBudgetCents")
+            ? BudgetConfiguration.defaultMonthlyBudgetCents : defaults.integer(forKey: "dailyMonthlyBudgetCents")
         let excluded = defaults.string(forKey: "dailyExcludedCategories")
             ?? "ai,住房,水电煤,话费网费,社保,Rent,Utilities"
         var calendar = Calendar(identifier: .gregorian)

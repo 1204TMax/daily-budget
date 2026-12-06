@@ -5,7 +5,6 @@ import SwiftUI
 @MainActor
 struct DailyAllowanceView: View {
     @ObservedObject private var budgetStore = DailyBudgetStore.shared
-    @ObservedObject private var incomeSavings = IncomeSavingsLedger.shared
     @EnvironmentObject private var hubClient: HubIncomeClient
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var qianjiMigration = QianjiMigration.shared
@@ -13,13 +12,12 @@ struct DailyAllowanceView: View {
     @State private var lastEveningIncomeCheck: Date?
     @State private var showSettings = false
     @State private var showCalculation = false
-    @State private var showFixedFundingSettings = false
     @State private var showIncome = false
 
     let topEdge: CGFloat
     let bottomEdge: CGFloat
     let onShowLog: () -> Void
-    let onShowInsights: () -> Void
+    @Binding var showsExpenseAnalysis: Bool
 
     private var yesterday: String { dayKey(daysAgo: 1) }
     private var budgetSourceDay: String { dayKey(daysAgo: 2) }
@@ -45,7 +43,7 @@ struct DailyAllowanceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                BudgetHomeHeader(date: now) { showSettings = true }
+                BudgetHomeHeader(date: now, showsExpenseAnalysis: $showsExpenseAnalysis, onSettings: { showSettings = true })
                 BudgetIncomeRow(amountText: incomeText) { showIncome = true }
 
                 BudgetTodayCard(
@@ -58,12 +56,12 @@ struct DailyAllowanceView: View {
                     savedTodayCents: budgetStore.todaySavedCents,
                     depositCents: budgetStore.totalDepositCents,
                     depositTodayCents: budgetStore.todayDepositCents,
-                    fixedFundedCents: budgetStore.fixedFundedCents,
+                    fixedReserveCents: budgetStore.currentMonthFixedReserveCents,
+                    fixedBalanceCents: budgetStore.currentMonthFixedBalanceCents,
                     fixedTargetCents: budgetStore.fixedTargetCents,
-                    hasIncomeError: budgetStore.error != nil,
-                    onEditFixed: { showFixedFundingSettings = true }
+                    hasIncomeError: budgetStore.error != nil
                 )
-                BudgetHomeShortcuts(onShowLog: onShowLog, onShowInsights: onShowInsights)
+                BudgetHomeShortcuts(onShowLog: onShowLog)
 
                 if let message = budgetStore.error {
                     Text(message).font(.footnote).foregroundColor(.red)
@@ -78,9 +76,6 @@ struct DailyAllowanceView: View {
         }
         .background { BudgetHomeBackdrop(topEdge: topEdge) }
         .sheet(isPresented: $showSettings) { DailyAllowanceSettingsView() }
-        .sheet(isPresented: $showFixedFundingSettings) {
-            FixedFundingSettingsView(ledger: incomeSavings)
-        }
         .sheet(isPresented: $showIncome) {
             IncomeBreakdownView(
                 day: displayedIncome.day,
@@ -223,8 +218,14 @@ private struct BudgetCalculationSheet: View {
                 productSubRow(app)
             }
             subRow("账本收入", text: BudgetHomeStyle.amount(budgetStore.recordedIncomeCents(forSourceDay: sourceDay)))
-            row("存款（一半）", today.depositCents)
+            row(today.usesNetIncomeForDeposit ? "存款（净收入的一半）" : "存款（一半）", today.depositCents)
             row("固定开销", today.fixedReserveCents)
+            if today.refundCents > 0 || (today.splitsNegativeNetIncome && today.grossIncomeCents < 0) {
+                Text(refundExplanation(for: today))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             row("今日生活费", today.livingBudgetCents, emphasis: true, tint: tint(for: today.livingBudgetCents))
             row("已花", today.eligibleExpenseCents)
@@ -241,6 +242,13 @@ private struct BudgetCalculationSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle("每日分账")
             if let days = budgetStore.incomeResult?.days {
+                let pendingDays = days.filter { $0.incomeStatus == .pending }.count
+                if pendingDays > 0 {
+                    Text("有\(pendingDays)天的工作台收益未齐，补齐后会自动重算。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .accessibilityIdentifier("budgetHistoryPendingDays")
+                }
                 dailyHeaderRow
                 ForEach(days.reversed(), id: \.budgetDay) { day in
                     dailyRow(day)
@@ -254,6 +262,11 @@ private struct BudgetCalculationSheet: View {
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundColor(tint(for: budgetStore.totalSavedCents))
+                }
+                if let transfer = budgetStore.reconciliation?.monthCloseTransferCents, transfer > 0 {
+                    Text("已结束月份的固定开销不够付，月末已从存款补足，累计 \(BudgetHomeStyle.amount(transfer, minimumFractionDigits: 2))。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
                 }
                 if let reclaim = reclaimTotalCents {
                     Text("结余 = 生活费 − 当天花销；其中收回的原 10% 备用金合计 \(BudgetHomeStyle.amount(reclaim))。")
@@ -286,15 +299,24 @@ private struct BudgetCalculationSheet: View {
     }
 
     private func dailyRow(_ day: IncomeDailyBudgetDayResult) -> some View {
-        HStack(spacing: 0) {
-            Text(String(day.budgetDay.suffix(5)))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(.secondary)
-                .frame(width: 46, alignment: .leading)
-            dailyCell(day.grossIncomeCents)
-            dailyCell(day.depositCents)
-            dailyCell(day.fixedReserveCents)
-            dailyCell(day.todayRemainingCents, tint: tint(for: day.todayRemainingCents))
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 0) {
+                Text(String(day.budgetDay.suffix(5)))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .frame(width: 46, alignment: .leading)
+                    .accessibilityIdentifier("budgetHistoryDay-\(day.budgetDay)")
+                dailyCell(day.grossIncomeCents)
+                dailyCell(day.depositCents)
+                dailyCell(day.fixedReserveCents)
+                dailyCell(day.todayRemainingCents, tint: tint(for: day.todayRemainingCents))
+            }
+            if day.refundCents > 0 {
+                Text("App Store 顾客退款 \(BudgetHomeStyle.amount(day.refundCents))")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
         .padding(.vertical, 1)
     }
@@ -320,6 +342,16 @@ private struct BudgetCalculationSheet: View {
         }
     }
 
+    private func refundExplanation(for day: IncomeDailyBudgetDayResult) -> String {
+        if day.splitsNegativeNetIncome {
+            return "App Store 退款对开发者所得的影响，由存款和生活费结余各承担一半。"
+        }
+        let customerRefund = BudgetHomeStyle.amount(day.refundCents)
+        return day.usesNetIncomeForDeposit
+            ? "今日收入已反映退款对开发者所得的影响。顾客退款金额为 \(customerRefund)。"
+            : "App Store 顾客退款 \(customerRefund)，按当时的预算规则计入分账。"
+    }
+
     private func subRow(_ title: String, text: String) -> some View {
         HStack {
             Text(title)
@@ -342,53 +374,6 @@ private struct BudgetCalculationSheet: View {
 
     private func tint(for cents: Int64?) -> Color {
         (cents ?? 0) < 0 ? BudgetHomeStyle.overdrawn : .primary
-    }
-}
-
-@MainActor
-private struct FixedFundingSettingsView: View {
-    @ObservedObject var ledger: IncomeSavingsLedger
-    @Environment(\.dismiss) private var dismiss
-    @State private var amount = ""
-    @State private var error: String?
-
-    var body: some View {
-        NavigationView {
-            Form {
-                Section(header: Text("每月固定支出（元）")) {
-                    TextField("例如 3000", text: $amount)
-                        .keyboardType(.decimalPad)
-                    Text("从本月开始，以后每月沿用。新金额从下次新收入日的预留生效，已经预留的金额保留。")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                }
-                if let error { Text(error).foregroundColor(.red) }
-            }
-            .navigationTitle("下月固定支出")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存", action: save) }
-            }
-            .onAppear {
-                amount = NSDecimalNumber(value: ledger.fixedFundingTargetCents).dividing(by: 100).stringValue
-            }
-        }
-    }
-
-    private func save() {
-        let text = amount.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.range(of: #"^[0-9]{1,8}(\.[0-9]{1,2})?$"#, options: .regularExpression) != nil,
-              let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), value > 0 else {
-            error = "请输入大于0的金额，最多保留两位小数。"
-            return
-        }
-        do {
-            try ledger.setFixedFundingTarget(cents: NSDecimalNumber(decimal: value * 100).int64Value)
-            dismiss()
-        } catch {
-            self.error = "金额未能保存，请重试。原设置已保留。"
-        }
     }
 }
 

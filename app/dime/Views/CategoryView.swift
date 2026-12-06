@@ -610,6 +610,8 @@ struct CategoryListView: View {
 
                             dataController.save()
                         }
+                        // Deleting a category cascades to its transactions.
+                        DailyBudgetStore.shared.refresh()
 
                         toDelete = nil
                         deleteMode = false
@@ -1565,6 +1567,8 @@ struct DeleteCategoryAlert: View {
                             moc.delete(toDelete)
                             dataController.save()
                         }
+                        // Deleting a category cascades to its transactions.
+                        DailyBudgetStore.shared.refresh()
                     }
 
                 } label: {

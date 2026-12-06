@@ -20,6 +20,20 @@
                ReferencedContainer = "container:dime.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "53B1D189288ED7E400E28062"
+               BuildableName = "ExpenditureWidgetExtension.appex"
+               BlueprintName = "ExpenditureWidgetExtension"
+               ReferencedContainer = "container:dime.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
